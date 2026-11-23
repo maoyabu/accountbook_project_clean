@@ -79,39 +79,36 @@ test('choice tags show the current selection and switch to only one selected tag
   assert.deepEqual($('compactModalField').children[1].children.map(button=>button.textContent),['給与']);
 });
 
-test('list mode starts with date only and applies selected fields through the edit modal',async()=>{
-  const {$,calls}=setup('new','list');
-  assert.equal($('compactStepPanel').classList.contains('d-none'),true);
-  assert.equal($('compactConfirm').classList.contains('d-none'),false);
-  const row = key => $('compactRows').children.find(item=>item.children[0].textContent===key);
-  assert.equal($('compactRows').children.length,6);
-  assert.equal(row('年月日').children[1].textContent,initial.date);
-  assert.equal(row('詳細区分'),undefined);
-  for (const item of $('compactRows').children.slice(1)) assert.equal(item.children[1].textContent,'');
-  const apply = async(label,value)=>{
-    await row(label).fire();
-    const host=$('compactModalField');
-    if(host.querySelector().type==='hidden') await host.children[1].children.find(button=>button.textContent===value).fire();
-    else host.querySelector().value=value;
-    await $('compactModalForm').fire('submit');
-  };
-  await row('収支区分').fire();
-  await $('compactModalField').children[1].children[0].fire();
-  assert.equal(row('詳細区分').children[1].textContent,'');
-  assert.equal(row('収支区分').children[1].textContent,'支出');
-  assert.equal(row('詳細区分').children[1].textContent,'');
-  await apply('詳細区分','食費'); await apply('タグ','食品');
-  await apply('収支区分','収入');
-  assert.equal(row('詳細区分').children[1].textContent,'');
-  assert.equal(row('タグ').children[1].textContent,'');
-  await apply('詳細区分','給与');
-  await $('compactSave').fire(); assert.equal(calls.length,0);
-  assert.match($('compactError').textContent,/内容/);
-  await apply('内容','給与振込'); await apply('金額','850'); await apply('支払種別','現金');
-  await $('compactSave').fire();
-  const saved=JSON.parse(calls.at(-1).params.body).values;
-  assert.equal(saved.amount,'850'); assert.equal(saved.cf,'収入'); assert.equal(saved.category,'給与');
-});
+for (const mode of ['new', 'edit']) {
+  test(`list mode has dropdowns and direct inputs and saves inline changes (${mode})`, async () => {
+    const {$,calls,modal}=setup(mode,'list',false,{options:{...options,commonTags:[{category:'食費',tags:[{name:'食品'}]}]}});
+    const row = label => $('compactRows').children.find(item=>item.children[0].textContent===label);
+    const field = label => row(label).children[1].querySelector();
+    const enter = async(label,value)=>{ const input=field(label);input.value=value;await input.fire(input.tag==='select' || input.type==='date' ? 'change' : 'input'); };
+    assert.equal($('compactStepPanel').classList.contains('d-none'),true);
+    assert.equal(field('年月日').type,'date');
+    assert.equal(field('内容').tag,'input');assert.equal(field('金額').type,'number');
+    assert.equal(field('収支区分').tag,'select');assert.equal(field('支払種別').tag,'select');
+    if(mode==='new') assert.equal(row('詳細区分'),undefined);
+    else {
+      assert.equal(field('内容').value,'昼食');assert.equal(field('金額').value,500);
+      assert.equal($('compactIdentity').children[0].children[1].querySelector().tag,'select');
+    }
+    await enter('収支区分','支出');await enter('詳細区分','食費');await enter('タグ','食品');
+    await enter('内容','給与振込');await enter('金額','850');
+    await enter('収支区分','収入');
+    assert.equal(field('詳細区分').value,'');assert.equal(field('タグ').value,'');
+    assert.deepEqual(field('詳細区分').children.map(option=>option.value),['','給与']);
+    assert.equal(field('内容').value,'給与振込');assert.equal(field('金額').value,'850');
+    await enter('詳細区分','給与');await enter('支払種別','現金');
+    await enter('内容','');await $('compactSave').fire();
+    assert.equal(calls.length,0);assert.match($('compactError').textContent,/内容/);assert.equal(modal.shown,false);
+    await enter('内容','給与振込');await $('compactSave').fire();
+    const saved=JSON.parse(calls.at(-1).params.body).values;
+    assert.equal(saved.amount,'850');assert.equal(saved.content,'給与振込');assert.equal(saved.cf,'収入');assert.equal(saved.category,'給与');
+    assert.equal(calls.at(-1).url,mode==='edit' ? '/finance/record/compact' : '/finance/entry-step');
+  });
+}
 
 test('conversation uses shared completed rows and confirmation and continues with previous record',async()=>{
   const {$,calls,window}=setup('new','step',true);
@@ -124,7 +121,7 @@ test('conversation uses shared completed rows and confirmation and continues wit
 });
 
 for (const [entryMode, conversation] of [['step',false],['list',false],['step',true]]) {
-  test(`continuation uses modal-only confirmation (${entryMode}, voice=${conversation})`,async()=>{
+  test(`continuation supports confirmation (${entryMode}, voice=${conversation})`,async()=>{
     const {$,calls}=setup('new',entryMode,conversation,{continuing:true,reviewing:true,values:{...initial,cf:'支出',category:'食費'}});
     assert.equal($('compactRows').children.length,7);
     for (const panel of ['compactStepPanel']) assert.equal($(panel).classList.contains('d-none'),true);
@@ -132,6 +129,10 @@ for (const [entryMode, conversation] of [['step',false],['list',false],['step',t
     await $('compactSave').fire();assert.equal(calls.length,0);
     assert.match($('compactError').textContent,/内容/);
     for(const [index,value] of [[4,'夕食'],[5,'980'],[6,'現金']]){
+      if(entryMode==='list') {
+        const input=$('compactRows').children[index].children[1].querySelector();
+        input.value=value;await input.fire(input.tag==='select' ? 'change' : 'input');continue;
+      }
       await $('compactRows').children[index].fire();
       const host=$('compactModalField');
       if(host.querySelector().type==='hidden') await host.children[1].children.find(button=>button.textContent===value).fire();
@@ -184,7 +185,7 @@ test('disabled tag input automatically advances from category to content', async
   assert.equal($('compactSkip').classList.contains('d-none'),true);
 });
 
-for (const [mode, entryMode] of [['new','list'], ['new','step'], ['edit','step']]) {
+for (const [mode, entryMode] of [['new','step'], ['edit','step']]) {
   test(`modal selections close immediately and text waits for apply (${mode}, ${entryMode})`, async () => {
     const {$,modal,calls} = setup(mode,entryMode,false,{
       reviewing:true,

@@ -5,9 +5,9 @@
     .filter(field => field !== 'sub_tag' || config.tagEnabled);
   const labels = { date: '年月日', cf: '収支区分', category: '詳細区分', sub_tag: 'タグ', content: '内容', amount: '金額', payment_type: '支払種別', groupId: 'グループ', userId: '使用者' };
   const $ = id => document.getElementById(id);
-  const listMode = config.mode === 'new' && config.entryMode === 'list';
+  const listMode = config.entryMode === 'list';
   let index = 0, reviewing = config.mode === 'edit' || config.reviewing === true || listMode, busy = false, copy = false, editingField;
-  let modal, voice;
+  let modal, voice, inlineInputs = [];
   const validDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value || '') && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
   function errorFor(field, candidate = values) {
     if (field === 'date' && !validDate(candidate.date)) return '有効な年月日を入力してください';
@@ -55,12 +55,13 @@
     input.addEventListener('input', sync);
     sync(); host.append(chips);
   }
-  function createField(field, host, onChange) {
+  function createField(field, host, onChange, inline = false) {
     host.replaceChildren();
     const isChoice = ['cf', 'category', 'payment_type', 'groupId', 'userId'].includes(field);
-    const input = document.createElement('input');
+    const input = document.createElement(inline && isChoice ? 'select' : 'input');
     input.id = host.id + 'Input'; input.className = 'form-control'; input.setAttribute('aria-label', labels[field]);
-    input.type = isChoice ? 'hidden' : field === 'date' ? 'date' : field === 'amount' ? 'number' : 'text';
+    if (inline && isChoice) input.className = 'form-select';
+    if (!(inline && isChoice)) input.type = isChoice ? 'hidden' : field === 'date' ? 'date' : field === 'amount' ? 'number' : 'text';
     if (field === 'amount') { input.inputMode = 'numeric'; input.setAttribute('data-money-input', ''); input.step = 'any'; }
     if (field === 'content') input.maxLength = 2000;
     if (field === 'sub_tag') { input.maxLength = 100; input.disabled = !config.tagEnabled; }
@@ -70,13 +71,17 @@
     host.append(input);
     if (isChoice) {
       const list = field === 'cf' ? ['支出', '収入', '控除', '貯蓄'] : field === 'category' ? options.categories[values.cf] || [] : field === 'payment_type' ? options.payments : field === 'groupId' ? options.groups : options.users;
-      choiceTags(host, list, input);
+      if (inline) {
+        input.add(new Option('選択してください', ''));
+        list.forEach(item => input.add(new Option(typeof item === 'string' ? item : item.name, typeof item === 'string' ? item : item.id)));
+        input.value = values[field] ?? '';
+      } else choiceTags(host, list, input);
       if (!list.length) {
         const hint = document.createElement('p'); hint.className = 'compact-hint';
         hint.textContent = field === 'payment_type' ? 'この使用者の支払種別がありません。家計簿設定の「支払い方法の設定」で登録してください。' : '選択肢がありません。関連する項目や設定を確認してください。'; host.append(hint);
       }
     }
-    if (field === 'date' && config.conversation) {
+    if (field === 'date' && config.conversation && !inline) {
       const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date());
       choiceTags(host, Array.from({ length: 7 }, (_, daysAgo) => {
         const day = new Date(today); day.setUTCDate(day.getUTCDate() - daysAgo);
@@ -87,13 +92,38 @@
     if (field === 'sub_tag') {
       const hint = document.createElement('p'); hint.className = 'compact-hint';
       hint.textContent = tags().length ? '候補のタグを選択できます。新しいタグも入力できます。' : '新しいタグを入力できます。'; host.append(hint);
-      if (config.tagEnabled) choiceTags(host, tags(), input);
+      if (config.tagEnabled && inline) {
+        const suggestions = document.createElement('datalist'); suggestions.id = input.id + 'Tags';
+        tags().forEach(tag => suggestions.append(new Option(tag, tag)));
+        input.setAttribute('list', suggestions.id); host.append(suggestions);
+      } else if (config.tagEnabled) choiceTags(host, tags(), input);
     }
     return input;
   }
+  function renderInline(field, container) {
+    const row = document.createElement('div'); row.className = 'compact-list-field';
+    const label = document.createElement('label'); label.textContent = labels[field];
+    const host = document.createElement('div'); host.id = `compactInline-${field}`;
+    row.append(label); row.append(host); container.append(row);
+    const input = createField(field, host, undefined, true);
+    label.setAttribute('for', input.id); inlineInputs.push(input);
+    const textField = ['content', 'amount', 'sub_tag'].includes(field);
+    input.addEventListener(textField ? 'input' : 'change', async () => {
+      if (busy) return;
+      if (textField) { values[field] = input.value; return; }
+      busy = true; inlineInputs.forEach(control => { control.disabled = true; });
+      try {
+        await apply(field, input.value);
+        $('compactError').classList.add('d-none'); render();
+      } catch (err) { input.value = values[field] ?? ''; showError(err.message); }
+      finally { busy = false; inlineInputs.forEach(control => { control.disabled = false; }); }
+    });
+  }
   function render() {
+    inlineInputs = [];
     $('compactIdentity').replaceChildren();
     ['groupId', 'userId'].forEach(field => {
+      if (listMode && config.mode === 'edit') { renderInline(field, $('compactIdentity')); return; }
       const element = document.createElement(config.mode === 'edit' ? 'button' : 'div');
       if (config.mode === 'edit') { element.type = 'button'; element.addEventListener('click', () => openModal(field)); }
       element.textContent = `${labels[field]}　${labelValue(field)}`; $('compactIdentity').append(element);
@@ -102,6 +132,7 @@
     const visible = (reviewing ? steps : steps.slice(0, index))
       .filter(field => field !== 'category' || values.cf);
     visible.forEach(field => {
+      if (listMode) { renderInline(field, $('compactRows')); return; }
       const row = document.createElement('button'); row.type = 'button'; row.className = 'compact-row' + (!listMode && errorFor(field) ? ' is-invalid' : '');
       row.setAttribute('aria-label', `${labels[field]}：${labelValue(field)}。タップして修正`);
       for (const [cls, text] of [['compact-row-label', labels[field]], ['compact-row-value', labelValue(field)], ['compact-row-edit', '›']]) {
@@ -111,7 +142,7 @@
     });
     $('compactStepPanel').classList.toggle('d-none', reviewing || listMode);
     $('compactConfirm').classList.toggle('d-none', !reviewing);
-    $('compactProgress').textContent = reviewing ? (listMode ? '入力項目を選択してください' : '入力内容の確認') : `STEP ${index + 1} / ${steps.length}`;
+    $('compactProgress').textContent = reviewing ? (listMode ? '各項目を直接入力・選択してください' : '入力内容の確認') : `STEP ${index + 1} / ${steps.length}`;
     if (reviewing) voice?.stop();
     if (!reviewing && !listMode) {
       const field = steps[index]; $('compactStepTitle').textContent = labels[field];
@@ -190,7 +221,12 @@
   async function save(continuing) {
     if (busy) return;
     const invalid = steps.find(field => errorFor(field));
-    if (invalid) { showError(errorFor(invalid)); openModal(invalid); return; }
+    if (invalid) {
+      showError(errorFor(invalid));
+      if (listMode) document.getElementById(`compactInline-${invalid}Input`)?.focus();
+      else openModal(invalid);
+      return;
+    }
     busy = true; $('compactSave').disabled = true; $('compactContinue').disabled = true; $('compactError').classList.add('d-none');
     try {
       const endpoint = config.mode === 'edit' ? `/finance/${encodeURIComponent(config.id)}/compact` : '/finance/entry-step';

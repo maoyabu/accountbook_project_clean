@@ -20,7 +20,7 @@ function fixture() {
     getGroupFiscalStartMonth: async () => 1, resolveFiscalYearForValue: () => 2026, buildDuplicateQuery: value => ({content:value.content}), sanitizeReturnPath: (value, fallback) => fallback, logAction: async () => {} });
   async function call(method, path, extra = {}) {
     const layer = router.stack.find(item => item.route?.path === path && item.route.methods[method]);
-    const req = { user: {_id:user,financeTagRegistrationEnabled:true}, session:{activeGroupId:group}, query:{}, params:{}, body:{}, flash(){}, ...extra };
+    const req = { user: {_id:user,financeTagRegistrationEnabled:true,financeTagInputEnabled:true}, session:{activeGroupId:group}, query:{}, params:{}, body:{}, flash(){}, ...extra };
     const res = { code:200, status(code){this.code=code;return this;}, send(value){this.data=value;return this;}, json(value){this.data=value;return this;}, render(view,data){this.view=view;this.data=data;}, redirect(url){this.url=url;} };
     await layer.route.stack.at(-1).handle(req,res,err=>{throw err;}); return res;
   }
@@ -38,10 +38,16 @@ test('new registration forces logged in identity and saves exactly one complete 
   assert.equal(res.code,200); assert.equal(f.saved.length,1); assert.equal(f.saved[0].user,user); assert.equal(f.saved[0].group,group);
   assert.equal(f.saved[0].amount,1200); assert.match(res.data.continueUrl,/from=/); assert.deepEqual(f.paymentQueries[0],{group,user});
 });
-test('continue carries only date and categories, without creating a placeholder',async()=>{
+test('continue carries date, categories and payment without creating a placeholder',async()=>{
   const f=fixture(); const res=await f.call('get','/entry',{query:{from:record}});
-  const data=res.data.compactData; assert.equal(data.continuing,true); assert.equal(data.reviewing,true); assert.equal(data.values.category,'食費');
-  for(const key of ['sub_tag','content','amount','payment_type']) assert.equal(data.values[key],'');
+  const data=res.data.compactData; assert.equal(data.continuing,true); assert.equal(data.reviewing,true); assert.equal(data.values.category,'食費'); assert.equal(data.values.date,'2026-11-03'); assert.equal(data.values.cf,'支出'); assert.equal(data.values.payment_type,'現金');
+  for(const key of ['sub_tag','content','amount']) assert.equal(data.values[key],'');
+  assert.equal(f.saved.length,0);
+});
+test('continuation clears payment that is unavailable to the current user',async()=>{
+  const f=fixture(); f.source.payment_type='廃止した支払種別';
+  const res=await f.call('get','/entry',{query:{from:record}});
+  assert.equal(res.data.compactData.values.payment_type,'');
   assert.equal(f.saved.length,0);
 });
 test('payment options belong only to selected user and reject another users payment',async()=>{
@@ -77,17 +83,27 @@ test('entry mode defaults to step and uses the logged in users list preference',
   res=await f.call('get','/entry',{user:{_id:user,financeEntryMode:'list'}}); assert.equal(res.data.compactData.entryMode,'list');
   res=await f.call('get','/entry',{user:{_id:user,financeEntryMode:'list'},query:{from:record}}); assert.equal(res.data.compactData.entryMode,'list'); assert.equal(res.data.compactData.values.content,'');
 });
+test('editing and form review use the logged in users list preference',async()=>{
+  const f=fixture();
+  for(const mode of ['step','list']) {
+    const actor={_id:user,financeEntryMode:mode};
+    const edit=await f.call('get','/:id/compact',{params:{id:record},user:actor});
+    assert.equal(edit.data.compactData.entryMode,mode);
+    const review=await f.call('put','/:id',{params:{id:record},user:actor,body:{finance:{date:'2026-11-03'}}});
+    assert.equal(review.data.compactData.entryMode,mode);
+  }
+});
 test('input preference saves only for the logged in user and rejects unknown modes',async()=>{
   const f=fixture(); let res=await f.call('post','/budget/entry-mode',{body:{financeEntryMode:'list',userId:other}});
   assert.equal(res.url,'/finance/budget'); assert.deepEqual(f.preferences,[{id:user,update:{financeEntryMode:'list'}}]);
   res=await f.call('post','/budget/entry-mode',{body:{financeEntryMode:'invalid'}}); assert.equal(res.code,400); assert.equal(f.preferences.length,1);
 });
 
-test('conversation forces step flow and inherits only date and categories on continuation',async()=>{
+test('conversation forces step flow and inherits date, categories and payment on continuation',async()=>{
   const f=fixture(); const res=await f.call('get','/entry-conversation',{user:{_id:user,financeEntryMode:'list'},query:{from:record}});
   assert.equal(res.view,'finance/compact'); const config=res.data.compactData;
-  assert.equal(config.reviewing,true); assert.equal(config.conversation,true); assert.equal(config.entryMode,'step'); assert.equal(config.values.category,'食費');
-  for(const field of ['sub_tag','content','amount','payment_type']) assert.equal(config.values[field],'');
+  assert.equal(config.reviewing,true); assert.equal(config.conversation,true); assert.equal(config.entryMode,'step'); assert.equal(config.values.category,'食費'); assert.equal(config.values.payment_type,'現金');
+  for(const field of ['sub_tag','content','amount']) assert.equal(config.values[field],'');
   assert.equal(f.saved.length,0);
 });
 
@@ -118,4 +134,15 @@ test('tag input is optional when enabled', async () => {
   const res = await f.call('post','/entry-step',{body:{values:{...values(),sub_tag:''}}});
   assert.equal(res.code,200);
   assert.equal(f.saved[0].sub_tag,'');
+});
+
+ test('tag input defaults to disabled unless explicitly enabled', async () => {
+  const f=fixture();
+  for (const preference of [undefined, false, true]) {
+    const actor={_id:user,financeTagRegistrationEnabled:true,...(preference === undefined ? {} : {financeTagInputEnabled:preference})};
+    const entry=await f.call('get','/entry',{user:actor});
+    const edit=await f.call('get','/:id/compact',{user:actor,params:{id:record}});
+    assert.equal(entry.data.compactData.tagEnabled,preference===true);
+    assert.equal(edit.data.compactData.tagEnabled,preference===true);
+  }
 });

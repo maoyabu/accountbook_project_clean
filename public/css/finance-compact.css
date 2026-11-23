@@ -42,7 +42,7 @@
 
 .compact-list-field{padding:15px 0;border-bottom:1px solid #e2e9e1}
 .compact-list-field>label{display:block;font-size:.8rem;font-weight:600;color:#4e6557;margin-bottom:8px}
-.compact-list-field .form-control{font-size:16px;min-height:44px;border-color:#cbdacb}
+.compact-list-field .form-control,.compact-list-field .form-select{font-size:16px;min-height:44px;border-color:#cbdacb}
 .compact-list-field input[data-money-input]{text-align:right}
 
 .compact-voice-controls{display:flex;align-items:center;gap:10px;margin-bottom:10px}

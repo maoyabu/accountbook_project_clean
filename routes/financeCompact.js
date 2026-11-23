@@ -63,12 +63,13 @@ module.exports = function createCompactRouter(deps) {
     let continuing = false;
     if (req.query.from) {
       const source = await editable(req, req.query.from);
-      Object.assign(values, { date: source.date.toISOString().slice(0, 10), cf: source.cf, category: source[categoryFields[source.cf]] || '' });
+      Object.assign(values, { date: source.date.toISOString().slice(0, 10), cf: source.cf, category: source[categoryFields[source.cf]] || '', payment_type: source.payment_type || '' });
       continuing = true;
     }
     const options = await context(req, groupId, values.userId, values.date);
     if (!(options.categories[values.cf] || []).includes(values.category)) values.category = '';
-    res.render('finance/compact', { compactData: { mode: 'new', conversation, entryMode: !conversation && req.user.financeEntryMode === 'list' ? 'list' : 'step', values, options, continuing, reviewing: continuing, tagEnabled: req.user.financeTagRegistrationEnabled === true && req.user.financeTagInputEnabled !== false, returnTo: sanitizeReturnPath(req.query.returnTo, '/finance/list') }, embedded: req.query.modal === '1' });
+    if (!options.payments.includes(values.payment_type)) values.payment_type = '';
+    res.render('finance/compact', { compactData: { mode: 'new', conversation, entryMode: !conversation && req.user.financeEntryMode === 'list' ? 'list' : 'step', values, options, continuing, reviewing: continuing, tagEnabled: req.user.financeTagRegistrationEnabled === true && req.user.financeTagInputEnabled === true, returnTo: sanitizeReturnPath(req.query.returnTo, '/finance/list') }, embedded: req.query.modal === '1' });
   }
   router.get('/entry', isLoggedIn, wrap((req, res) => renderNew(req, res)));
   router.get('/entry-conversation', isLoggedIn, wrap((req, res) => renderNew(req, res, true)));
@@ -85,7 +86,7 @@ module.exports = function createCompactRouter(deps) {
       category: finance[categoryFields[finance.cf]] || '', sub_tag: finance.sub_tag || '', content: finance.content || '', amount: finance.amount, payment_type: finance.payment_type || '' };
     const options = await context(req, values.groupId, values.userId, values.date, finance.toObject(), true);
     if (options.userId !== values.userId) { values.userId = options.userId; values.payment_type = ''; }
-    res.render('finance/compact', { compactData: { mode: 'edit', id: idOf(finance), values, options, tagEnabled: req.user.financeTagRegistrationEnabled === true && req.user.financeTagInputEnabled !== false,
+    res.render('finance/compact', { compactData: { mode: 'edit', entryMode: req.user.financeEntryMode === 'list' ? 'list' : 'step', id: idOf(finance), values, options, tagEnabled: req.user.financeTagRegistrationEnabled === true && req.user.financeTagInputEnabled === true,
       returnTo: sanitizeReturnPath(req.query.returnTo, '/finance/list') }, embedded: req.query.modal === '1' });
   }));
   // Previously opened forms and conversation input now confirm in the same compact screen.
@@ -102,7 +103,7 @@ module.exports = function createCompactRouter(deps) {
       sub_tag: typeof form.sub_tag === 'string' ? form.sub_tag : '', content: typeof form.content === 'string' ? form.content : '',
       amount: typeof form.amount === 'string' || typeof form.amount === 'number' ? form.amount : '', payment_type: typeof form.payment_type === 'string' ? form.payment_type : '' };
     res.render('finance/compact', { compactData: { mode: original ? 'edit' : 'new', id: original ? idOf(original) : undefined,
-      values, options, reviewing: true, continueConversation: req.body.nextAction === 'conversation', tagEnabled: req.user.financeTagRegistrationEnabled === true && req.user.financeTagInputEnabled !== false,
+      values, options, entryMode: req.user.financeEntryMode === 'list' ? 'list' : 'step', reviewing: true, continueConversation: req.body.nextAction === 'conversation', tagEnabled: req.user.financeTagRegistrationEnabled === true && req.user.financeTagInputEnabled === true,
       returnTo: sanitizeReturnPath(req.body.returnTo, '/finance/list') }, embedded: req.body.financeEditModal === '1' });
   }
   router.post('/entry', isLoggedIn, wrap(reviewForm));
@@ -118,7 +119,7 @@ module.exports = function createCompactRouter(deps) {
       const options = await context(req, values.groupId, values.userId, values.date, sameContext ? original.toObject() : null);
       const errors = validateValues(values, options);
       if (Object.keys(errors).length) return res.status(400).json({ ok: false, errors });
-      const payload = { ...payloadFromValues(values, req.user.financeTagRegistrationEnabled === true && req.user.financeTagInputEnabled !== false), user: values.userId, group: values.groupId };
+      const payload = { ...payloadFromValues(values, req.user.financeTagRegistrationEnabled === true && req.user.financeTagInputEnabled === true), user: values.userId, group: values.groupId };
       const duplicateQuery = buildDuplicateQuery(payload);
       if (original && !copy) duplicateQuery._id = { $ne: original._id };
       if (!req.body.confirmDuplicate && await Finance.findOne(duplicateQuery)) return res.status(409).json({ ok: false, duplicate: true, message: '同じ内容の入力があります。この内容で保存しますか？' });

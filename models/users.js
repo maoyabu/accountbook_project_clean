@@ -149,7 +149,7 @@ const userSchema = new Schema({
     },
     financeTagInputEnabled: {
         type: Boolean,
-        default: true
+        default: false
     },
     financeTagRegistrationEnabled: {
         type: Boolean,
