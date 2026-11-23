@@ -217,3 +217,20 @@ for (const [mode, entryMode] of [['new','step'], ['edit','step']]) {
     assert.equal(calls.length,0);
   });
 }
+
+test('continuation highlights empty content and amount and clears the prompt as entered', async () => {
+  const {$}=setup('new','list',false,{continuing:true});
+  const input = label => $('compactRows').children.find(row=>row.children[0].textContent===label).children[1].querySelector();
+  for(const [label,value] of [['内容','夕食'],['金額','0']]) {
+    const field=input(label);
+    assert.equal(field.classList.contains('compact-input-prompt'),true);
+    field.value=value;await field.fire('input');
+    assert.equal(field.classList.contains('compact-input-prompt'),false);
+    field.value='';await field.fire('input');
+    assert.equal(field.classList.contains('compact-input-prompt'),true);
+  }
+  assert.equal(input('年月日').classList.contains('compact-input-prompt'),false);
+  const normal=setup('new','list');
+  const content=normal.$('compactRows').children.find(row=>row.children[0].textContent==='内容').children[1].querySelector();
+  assert.equal(content.classList.contains('compact-input-prompt'),false);
+});

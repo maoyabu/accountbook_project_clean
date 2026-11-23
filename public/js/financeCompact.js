@@ -55,6 +55,9 @@
     input.addEventListener('input', sync);
     sync(); host.append(chips);
   }
+  function updateInputPrompt(input, field) {
+    input.classList.toggle('compact-input-prompt', config.continuing === true && ['content', 'amount'].includes(field) && !String(input.value).trim());
+  }
   function createField(field, host, onChange, inline = false) {
     host.replaceChildren();
     const isChoice = ['cf', 'category', 'payment_type', 'groupId', 'userId'].includes(field);
@@ -66,6 +69,8 @@
     if (field === 'content') input.maxLength = 2000;
     if (field === 'sub_tag') { input.maxLength = 100; input.disabled = !config.tagEnabled; }
     input.value = values[field] ?? '';
+    updateInputPrompt(input, field);
+    if (!inline) input.addEventListener('input', () => updateInputPrompt(input, field));
     if (field !== 'sub_tag' && !isChoice) input.required = true;
     if (onChange) { input.onChoice = onChange; input.addEventListener('change', () => onChange(input.value)); }
     host.append(input);
@@ -110,7 +115,7 @@
     const textField = ['content', 'amount', 'sub_tag'].includes(field);
     input.addEventListener(textField ? 'input' : 'change', async () => {
       if (busy) return;
-      if (textField) { values[field] = input.value; return; }
+      if (textField) { values[field] = input.value; updateInputPrompt(input, field); return; }
       busy = true; inlineInputs.forEach(control => { control.disabled = true; });
       try {
         await apply(field, input.value);
@@ -142,7 +147,8 @@
     });
     $('compactStepPanel').classList.toggle('d-none', reviewing || listMode);
     $('compactConfirm').classList.toggle('d-none', !reviewing);
-    $('compactProgress').textContent = reviewing ? (listMode ? '各項目を直接入力・選択してください' : '入力内容の確認') : `STEP ${index + 1} / ${steps.length}`;
+    $('compactProgress').textContent = reviewing ? (listMode ? '' : '入力内容の確認') : `STEP ${index + 1} / ${steps.length}`;
+    $('compactProgress').classList.toggle('d-none', listMode);
     if (reviewing) voice?.stop();
     if (!reviewing && !listMode) {
       const field = steps[index]; $('compactStepTitle').textContent = labels[field];

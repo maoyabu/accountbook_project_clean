@@ -26,7 +26,9 @@
     </form>
   </section>
   <div id="compactConfirm" class="d-none">
-    <p class="compact-hint"><%= compactData.entryMode === 'list' ? '各項目を直接入力・選択して、保存してください。' : compactData.mode === 'new' ? '入力する項目をタップして、内容を反映してください。' : '修正する項目をタップしてください。' %></p>
+    <% if (compactData.entryMode !== 'list') { %>
+    <p class="compact-hint"><%= compactData.mode === 'new' ? '入力する項目をタップして、内容を反映してください。' : '修正する項目をタップしてください。' %></p>
+    <% } %>
     <div class="compact-save-actions">
       <button type="button" id="compactSave" class="btn btn-primary">保存</button>
       <button type="button" id="compactContinue" class="btn btn-outline-primary">続けて入力</button>
