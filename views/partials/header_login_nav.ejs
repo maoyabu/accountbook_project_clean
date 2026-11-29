@@ -21,6 +21,7 @@
   : '/images/def_user_icon.png'; %>
 
 <header id="top-nav" class="theme-<%= activeSvc %>">
+  <%- include('maintenance_notice', { insideFixedHeader: true }) %>
   <nav class="navbar top-nav-bar">
     <div class="container-fluid top-nav-inner">
       <div class="top-nav-left">
