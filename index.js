@@ -215,6 +215,10 @@ app.use((req, res, next) => {
 app.use(passport.initialize());
 app.use(passport.session());
 
+// サイト上部のお知らせ（menu-service の共通管理で登録。menu-service と共有）
+const { siteNoticeStore, siteNoticeLocals } = require('./Utils/siteNotices');
+app.use(siteNoticeLocals(siteNoticeStore));
+
 // 管理画面で利用する最終アクセス日時を記録する
 app.use((req, res, next) => {
   if (req.user?._id) {
