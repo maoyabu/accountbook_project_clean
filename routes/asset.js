@@ -632,7 +632,11 @@ router.get('/history/:id', ensureAuthenticated, async (req, res) => {
     const inventory = await AssetInventory.findOne({ _id: req.params.id, group: req.session.activeGroupId })
       .populate('updatedBy', 'username displayname').populate('items.updatedBy', 'username displayname');
     if (!inventory) return res.status(404).send('棚卸履歴が見つかりません');
-    res.render('assets/historyDetail', { inventory, monthValue: formatYearMonth(inventory.inventoryMonth) });
+    const collator = new Intl.Collator('ja', { numeric: true });
+    const items = [...(inventory.items || [])].sort((a, b) =>
+      collator.compare(a.content || '', b.content || '')
+    );
+    res.render('assets/historyDetail', { inventory, items, monthValue: formatYearMonth(inventory.inventoryMonth) });
   } catch (err) {
     console.error('棚卸詳細の取得エラー:', err);
     res.status(500).send('棚卸詳細を表示できませんでした');

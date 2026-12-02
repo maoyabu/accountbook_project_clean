@@ -170,6 +170,20 @@ test('snapshot detail preserves deleted assets and queries only the active group
   state.inventories = []; const absent = response(); await route('get', '/history/:id').at(-1)(request(), absent); assert.equal(absent.statusCode, 404);
 });
 
+test('snapshot detail sorts saved asset names without changing the snapshot order', async () => {
+  const { state, route } = setup();
+  const items = [
+    { content: '預金', updatedBy: { displayname: 'あおい' } },
+    { content: '口座10' },
+    { content: '口座2', updatedBy: { displayname: 'はる' } }
+  ];
+  state.inventories = [{ inventoryMonth: new Date('2026-09-01'), items }];
+  const res = response();
+  await route('get', '/history/:id').at(-1)(request(), res);
+  assert.deepEqual(Array.from(res.locals.items, item => item.content), ['口座2', '口座10', '預金']);
+  assert.deepEqual(items.map(item => item.content), ['預金', '口座10', '口座2']);
+});
+
 test('unified overview renders modals, dates, tags and escaped row data', () => {
   const render = assets => ejs.render(fs.readFileSync(path.join(root, 'views/assets/display.ejs'), 'utf8'), {
     layout() {}, assets, groupMembers: [{ _id: assetId, displayname: 'メンバー' }], inventoryCallout: null, latestInventory: null, totalYen: 200000,
