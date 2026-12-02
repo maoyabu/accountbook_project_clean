@@ -44,6 +44,7 @@ function setup({ stockPrice } = {}) {
     if (name === 'cheerio') return cheerio;
     if (['../models/users', 'passport'].includes(name)) return {};
     if (name === 'crypto') return require('node:crypto');
+    if (name === '../utils/assetWorkbook') return require('../utils/assetWorkbook');
     throw Error(`Unexpected dependency: ${name}`);
   };
   vm.runInNewContext(fs.readFileSync(path.join(root, 'routes/asset.js'), 'utf8'), { require: scopedRequire, module: { exports: {} }, console });
@@ -153,6 +154,7 @@ test('create, update and delete are scoped to the active group; untouched notes 
   const mutation = state.queries.find(item => item[0] === 'update');
   assert.equal(mutation[1].group, 'group-a'); assert.equal(mutation[1]._id, assetId);
   assert.equal(Object.hasOwn(mutation[2], 'secure_note'), false);
+  assert(Number.isFinite(new Date(mutation[2].amountEditedAt).getTime()));
   const deleted = response(); await route('delete', '/:id').at(-1)(req, deleted);
   assert.equal(state.queries.find(item => item[0] === 'delete')[1].group, 'group-a');
   assert.equal(deleted.redirectTo, '/asset/display#assetList');
@@ -175,6 +177,7 @@ test('unified overview renders modals, dates, tags and escaped row data', () => 
   }, { filename: path.join(root, 'views/assets/display.ejs') });
   const content = `普通預金 "'><script>alert(1)</script>`;
   const $ = cheerio.load(render([{ ...assetData, content, amountYen: 200000, secure_note: 'NEVER_RENDER_THIS_NOTE' }]));
+  assert.equal($('a[href="/asset/export/excel"]').length, 1);
   assert.equal($('#newAssetBtn').length, 1); assert.equal($('#assetModal').length, 1); assert.equal($('#assetForm').length, 1);
   assert.equal($('.asset-management-row button').length, 0); assert.equal($('#assetRowMenu [role="menuitem"]').length, 2);
   assert.equal($('.asset-management-row .notice-chip').length, 2);
@@ -254,4 +257,84 @@ test('modal authentication clears sensitive fields on close and retains edits af
   ui.ids.content.value = '変更した内容'; ui.fail(); await ui.ids.assetForm.emit('submit', { preventDefault() {} });
   assert.equal(ui.ids.assetFormError.textContent, '保存失敗'); assert.equal(ui.ids.content.value, '変更した内容'); assert.equal(ui.win.location.href, '');
   await ui.ids.assetModal.emit('hidden.bs.modal'); assert.equal(ui.ids.secure_note.value, ''); assert.equal(ui.ids.secure_note.disabled, true); assert.equal(ui.ids.secureNotePassword.value, '');
+});
+
+
+test('Excel export uses the overview valuation and restricts data to the active group', async () => {
+  const { state, route } = setup();
+  state.assets = [currentAsset({ secure_note: 'SECRET' })];
+  state.inventories = [{ inventoryMonth: new Date('2026-09-01'), items: [{ asset: assetId, amount: 350000, amountYen: 350000 }] }];
+  const res = response();
+  res.headers = {};
+  res.setHeader = (name, value) => { res.headers[name] = value; };
+  await route('get', '/export/excel').at(-1)(request(), res);
+  assert.match(res.headers['Content-Type'], /spreadsheetml/);
+  assert.match(res.headers['Content-Disposition'], /attachment;.*xlsx/);
+  assert.equal(res.headers['Cache-Control'], 'no-store');
+  const ExcelJS = require('exceljs');
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(res.body);
+  const sheet = workbook.getWorksheet('資産管理');
+  assert.equal(sheet.getCell('E5').value, 350000);
+  assert.equal(sheet.getCell('E7').value, 350000);
+  assert.equal(sheet.getCell('C15').value, '普通預金');
+  assert.equal(sheet.getCell('E16').value, 350000);
+  assert.equal(sheet.getCell('E15').alignment.horizontal, 'right');
+  assert.equal(sheet.getCell('E16').alignment.horizontal, 'right');
+  assert.notEqual(sheet.getCell('A7').fill.fgColor.argb, sheet.getCell('A8').fill.fgColor.argb);
+  assert(!JSON.stringify(sheet.model).includes('SECRET'));
+  assert.equal(state.queries[0][1].group, 'group-a');
+  assert.equal(state.queries[1][1].group, 'group-a');
+  const missing = request(); missing.session = {};
+  const absent = response(); await route('get', '/export/excel').at(-1)(missing, absent);
+  assert.equal(absent.redirectTo, '/group_list');
+});
+
+test('Excel export supports empty assets and negative totals', async () => {
+  const { buildAssetWorkbook } = require('../utils/assetWorkbook');
+  for (const totalYen of [0, -50000]) {
+    const workbook = buildAssetWorkbook({ assets: [], totalYen, totalByCf: { 負債: totalYen }, latestInventory: null });
+    const buffer = await workbook.xlsx.writeBuffer();
+    const copy = new (require('exceljs').Workbook)(); await copy.xlsx.load(buffer);
+    assert.equal(copy.worksheets[0].getCell('E5').value, totalYen);
+    assert.equal(copy.worksheets[0].getCell('E10').value, totalYen);
+    assert.match(copy.worksheets[0].getCell('A15').value, /まだ登録/);
+  }
+});
+
+
+test('edits after inventory appear in overview and Excel, while a later inventory takes priority', async () => {
+  for (const stock of [false, true]) {
+    const { state, route } = setup({ stockPrice: 1500 });
+    state.assets = [currentAsset({ amount: stock ? 20 : 450000, amountEditedAt: new Date('2026-11-02'),
+      ...(stock ? { asset_item: '株式', monetary_unit: '数量', code: '1234' } : {}) })];
+    state.inventories = [{ inventoryMonth: new Date('2026-09-01'), updatedAt: new Date('2026-10-01'),
+      items: [{ asset: assetId, amount: 10, amountYen: 10000 }] }];
+    const expected = stock ? 30000 : 450000;
+    const res = response(); await route('get', '/display').at(-1)(request(), res);
+    assert.equal(res.locals.totalYen, expected);
+    assert.equal(res.locals.assets[0].amount, stock ? 20 : 450000);
+    assert.equal(res.locals.totalByCf['金融資産'], expected);
+    assert.equal(state.inventories[0].items[0].amountYen, 10000);
+    const exported = response(); exported.setHeader = () => {};
+    await route('get', '/export/excel').at(-1)(request(), exported);
+    const workbook = new (require('exceljs').Workbook)(); await workbook.xlsx.load(exported.body);
+    assert.equal(workbook.worksheets[0].getCell('E16').value, expected);
+    state.inventories[0].updatedAt = new Date('2026-12-01');
+    const later = response(); await route('get', '/display').at(-1)(request(), later);
+    assert.equal(later.locals.assets[0].amount, 10);
+    assert.equal(later.locals.totalYen, stock ? 15000 : 10000);
+  }
+});
+
+test('successful edits navigate to a fresh document even from the asset list URL', async () => {
+  const ui = clientFixture(); await ui.doc.emit('DOMContentLoaded');
+  ui.win.location.href = '/asset/display#assetList';
+  await ui.row.emit('contextmenu', { preventDefault() {}, clientX: 10, clientY: 10 });
+  await ui.ids.assetRowEdit.emit('click');
+  ui.ids.content.value = '保存した名称';
+  await ui.ids.assetForm.emit('submit', { preventDefault() {} });
+  assert.equal(ui.requests[0].url, `/asset/update/${assetId}`);
+  assert.match(ui.win.location.href, /^\/asset\/display\?saved=\d+#assetList$/);
+  assert.equal(ui.ids.assetForm.dataset.saving, '0');
 });

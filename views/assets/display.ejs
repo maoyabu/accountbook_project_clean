@@ -50,7 +50,8 @@
   <section class="card shadow-sm mb-4" id="assetList" aria-labelledby="assetListTitle">
     <div class="notice-heading d-flex flex-wrap gap-2 justify-content-between align-items-center">
       <strong id="assetListTitle">資産一覧</strong>
-      <button type="button" id="newAssetBtn" class="btn notice-add-button btn-sm">＋ 資産を新規登録</button>
+      <div class="d-flex flex-wrap gap-2"><a href="/asset/export/excel" class="btn btn-outline-secondary btn-sm">Excel出力</a>
+      <button type="button" id="newAssetBtn" class="btn notice-add-button btn-sm">＋ 資産を新規登録</button></div>
     </div>
     <div class="notice-asset-list" role="list" aria-label="現在の資産明細">
       <% assets.forEach(asset => {

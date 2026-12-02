@@ -179,7 +179,7 @@
         const response = await fetch(assetForm.action, { method: 'POST', headers: { Accept: 'application/json' }, body: new URLSearchParams(new FormData(assetForm)) });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.message || '保存できませんでした');
-        window.location.href = '/asset/display#assetList';
+        window.location.href = `/asset/display?saved=${Date.now()}#assetList`;
       } catch (err) {
         error.textContent = err.message; error.classList.remove('d-none');
       } finally { submit.disabled = false; assetForm.dataset.saving = '0'; }

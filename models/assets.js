@@ -54,6 +54,10 @@ const assetSchema = new mongoose.Schema({
     },
     update_date: {
         type: Date
+    },
+    // 資産編集と棚卸しのどちらの残高が新しいかを判定する。
+    amountEditedAt: {
+        type: Date
     }
 });
 

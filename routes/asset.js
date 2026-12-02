@@ -145,6 +145,7 @@ router.post('/update/:id', ensureAuthenticated, validateAssetInput, async (req, 
         amount,
         monetary_unit,
         ...(secure_note !== undefined ? { secure_note } : {}), // 未編集の機密情報は維持する
+        amountEditedAt: new Date(),
         update_date: new Date(),
         updatedBy: req.user._id
       }
@@ -629,7 +630,7 @@ router.get('/history/:id', ensureAuthenticated, async (req, res) => {
   }
 });
 
-router.get('/display', ensureAuthenticated, async (req, res) => {
+async function renderAssetOverview(req, res, exportExcel = false) {
     try {
         const groupId = req.session.activeGroupId;
         if (!groupId) {
@@ -650,11 +651,15 @@ router.get('/display', ensureAuthenticated, async (req, res) => {
         const totalByCf = { 金融資産: 0, 実物資産: 0, 無形資産: 0, 負債: 0 };
         const assetDisplayList = [];
         for (const asset of assets) {
-          const inventoryItem = latestInventoryItems.get(String(asset._id));
+          const snapshotItem = latestInventoryItems.get(String(asset._id));
+          const snapshotDate = latestInventory?.updatedAt || snapshotItem?.updatedAt || latestInventory?.inventoryMonth;
+          const editedAfterInventory = asset.amountEditedAt &&
+            (!snapshotDate || new Date(asset.amountEditedAt) > new Date(snapshotDate));
+          const inventoryItem = editedAfterInventory ? null : snapshotItem;
           const displayAsset = asset.toObject();
           // 棚卸し済みの資産は最新の棚卸しの数量・金額を表示する。
           // 株式・為替など可変な資産は、その数量を表示時点の株価・レートで評価する。
-          // 最新の棚卸しに含まれない新規資産は登録内容から計算する。
+          // 最新の棚卸しに含まれない資産・棚卸し後に編集した資産は登録内容から計算する。
           if (inventoryItem) {
             displayAsset.amount = inventoryItem.amount;
             displayAsset.update_date = inventoryItem.updatedAt || latestInventory.updatedAt;
@@ -681,6 +686,16 @@ router.get('/display', ensureAuthenticated, async (req, res) => {
           collator.compare(a.content || '', b.content || '') ||
           collator.compare(String(a._id), String(b._id))
         );
+        if (exportExcel) {
+          const { buildAssetWorkbook } = require('../utils/assetWorkbook');
+          const workbook = buildAssetWorkbook({ assets: assetDisplayList, totalYen, totalByCf, latestInventory });
+          const buffer = await workbook.xlsx.writeBuffer();
+          const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date());
+          res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+          res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(`資産管理_${date}.xlsx`)}`);
+          res.setHeader('Cache-Control', 'no-store');
+          return res.send(buffer);
+        }
         res.render('assets/display', {
             assets: assetDisplayList,
             totalYen,
@@ -698,6 +713,9 @@ router.get('/display', ensureAuthenticated, async (req, res) => {
           console.error(err);
           res.status(500).send('エラーが発生しました。');
     }
-});
+}
+
+router.get('/display', ensureAuthenticated, (req, res) => renderAssetOverview(req, res));
+router.get('/export/excel', ensureAuthenticated, (req, res) => renderAssetOverview(req, res, true));
 
 module.exports = router;
