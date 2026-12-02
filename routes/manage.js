@@ -4,8 +4,6 @@ const cron = require('node-cron');
 const FinanceUser = require('../models/users');
 const fs = require('fs');
 const Finance = require('../models/finance');
-const moment = require('moment');
-const path = require('path');
 const { sendMail } = require('../Utils/mailer');
 const MatometeStatus = require('../models/matomete_status');
 const Group = require('../models/groups');
@@ -238,59 +236,5 @@ if (enableDriveBackup) {
     });
 }
 
-
-// 月次バックアップ: 1日 4:00AM ローカル保存
-cron.schedule('0 4 1 * *', async () => {
-  console.log('⏰ 月次バックアップをローカルに保存開始');
-  const timestamp = moment().format('YYYYMMDD');
-  const serial = '001';
-  const fileName = `backup_${timestamp}_${serial}.zip`;
-    const tempDir = path.join(__dirname, '../backup');
-  const zipPath = path.join(tempDir, fileName);
-
-  fs.mkdirSync(tempDir, { recursive: true });
-
-  const modelsPath = path.join(__dirname, '../models');
-  const modelFiles = fs.readdirSync(modelsPath).filter(file => file.endsWith('.js') && file !== 'index.js');
-
-  const modelData = {};
-  for (const file of modelFiles) {
-    const modelName = path.basename(file, '.js');
-    try {
-      const model = require(`../models/${modelName}`);
-      if (model?.collection && typeof model.collection.find === 'function') {
-        modelData[modelName] = await model.collection.find({}).toArray();
-      }
-    } catch (e) {
-      console.warn(`🟡 モデル ${modelName} の取得に失敗:`, e.message);
-    }
-  }
-
-  for (const [name, data] of Object.entries(modelData)) {
-    fs.writeFileSync(`${tempDir}/${name}.json`, JSON.stringify(data, null, 2));
-  }
-
-  const output = fs.createWriteStream(zipPath);
-  const archiver = require('archiver');
-  const archive = archiver('zip', { zlib: { level: 9 } });
-
-  archive.pipe(output);
-  const files = fs.readdirSync(tempDir).filter(file => file.endsWith('.json'));
-  for (const file of files) {
-    archive.file(path.join(tempDir, file), { name: file });
-  }
-
-  archive.finalize();
-
-  output.on('close', () => {
-    console.log(`✅ 月次バックアップ完了 (${fileName}, ${archive.pointer()} bytes)`);
-  });
-
-  archive.on('error', err => {
-    console.error('❌ ZIP作成エラー:', err);
-  });
-}, {
-  timezone: 'Asia/Tokyo'
-});
 
 module.exports = router;
