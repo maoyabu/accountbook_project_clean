@@ -45,7 +45,7 @@ function setup({ stockPrice } = {}) {
     if (name === 'cheerio') return cheerio;
     if (['../models/users', 'passport'].includes(name)) return {};
     if (name === 'crypto') return require('node:crypto');
-    if (name === '../utils/assetWorkbook') return require('../utils/assetWorkbook');
+    if (name === '../Utils/assetWorkbook') return require('../Utils/assetWorkbook');
     throw Error(`Unexpected dependency: ${name}`);
   };
   vm.runInNewContext(fs.readFileSync(path.join(root, 'routes/asset.js'), 'utf8'), { require: scopedRequire, module: { exports: {} }, console });
@@ -304,6 +304,18 @@ test('modal authentication clears sensitive fields on close and retains edits af
 });
 
 
+test('Excel workbook import matches the directory and filename case on disk', () => {
+  const source = fs.readFileSync(path.join(root, 'routes/asset.js'), 'utf8');
+  const importPath = source.match(/require\('([^']*\/assetWorkbook)'\)/)[1];
+  let directory = path.join(root, 'routes');
+  for (const part of importPath.split('/')) {
+    if (part === '..') { directory = path.dirname(directory); continue; }
+    const filename = part === 'assetWorkbook' ? `${part}.js` : part;
+    assert(fs.readdirSync(directory).includes(filename), `Import case mismatch: ${filename}`);
+    directory = path.join(directory, filename);
+  }
+});
+
 test('Excel export uses the overview valuation and restricts data to the active group', async () => {
   const { state, route } = setup();
   state.assets = [currentAsset({ secure_note: 'SECRET' })];
@@ -335,7 +347,7 @@ test('Excel export uses the overview valuation and restricts data to the active 
 });
 
 test('Excel export supports empty assets and negative totals', async () => {
-  const { buildAssetWorkbook } = require('../utils/assetWorkbook');
+  const { buildAssetWorkbook } = require('../Utils/assetWorkbook');
   for (const totalYen of [0, -50000]) {
     const workbook = buildAssetWorkbook({ assets: [], totalYen, totalByCf: { 負債: totalYen }, latestInventory: null });
     const buffer = await workbook.xlsx.writeBuffer();

@@ -697,7 +697,7 @@ async function renderAssetOverview(req, res, exportExcel = false) {
           collator.compare(String(a._id), String(b._id))
         );
         if (exportExcel) {
-          const { buildAssetWorkbook } = require('../utils/assetWorkbook');
+          const { buildAssetWorkbook } = require('../Utils/assetWorkbook');
           const workbook = buildAssetWorkbook({ assets: assetDisplayList, totalYen, totalByCf, latestInventory });
           const buffer = await workbook.xlsx.writeBuffer();
           const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date());
