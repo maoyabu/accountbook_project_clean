@@ -17,6 +17,14 @@ const inventoryItemSchema = new mongoose.Schema({
     type: Number,
     default: 0
   },
+  // 棚卸し時点の評価単価（株価・為替レート）。数量で管理する資産のみ。
+  unitPrice: {
+    type: Number
+  },
+  // unitPrice を評価した日時
+  valuedAt: {
+    type: Date
+  },
   updatedBy: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User'

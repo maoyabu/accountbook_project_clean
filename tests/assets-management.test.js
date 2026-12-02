@@ -15,7 +15,9 @@ function query(value) {
   promise.sort = promise.populate = promise.select = () => promise;
   return promise;
 }
-function setup() {
+// 株価ページ（日経）の最小HTML。price を返す。
+const stockHtml = price => `<dl><dd class="m-stockPriceElm_value now">${price.toLocaleString()}円</dd></dl>`;
+function setup({ stockPrice } = {}) {
   const routes = [];
   const state = { assets: [], inventories: [], saved: [], queries: [] };
   class Asset {
@@ -38,7 +40,9 @@ function setup() {
     if (name === '../models/assets') return Asset;
     if (name === '../models/assetInventory') return Inventory;
     if (name === '../middleware') return { ensureAuthenticated: () => {}, logAction: async () => {} };
-    if (['../models/users', 'passport', 'axios'].includes(name)) return {};
+    if (name === 'axios') return stockPrice == null ? {} : { get: async () => ({ data: stockHtml(stockPrice) }) };
+    if (name === 'cheerio') return cheerio;
+    if (['../models/users', 'passport'].includes(name)) return {};
     if (name === 'crypto') return require('node:crypto');
     throw Error(`Unexpected dependency: ${name}`);
   };
@@ -88,17 +92,31 @@ test('overview falls back to registered amounts for assets without inventory', a
   }
 });
 
-test('overview preserves inventory valuations for quantities and zero balances', async () => {
-  const { state, route } = setup();
+test('overview values stock quantities from the latest inventory at the current price', async () => {
+  const { state, route } = setup({ stockPrice: 3500 });
   state.assets = [currentAsset({ asset_item: '株式', monetary_unit: '数量', code: '1234', amount: 10 }), currentAsset({ _id: inventoryId })];
   state.inventories = [{ inventoryMonth: new Date('2026-09-01'), totalByCf: {}, items: [
     { asset: assetId, amount: 20, amountYen: 60000 },
     { asset: inventoryId, amount: 0, amountYen: 0 }
   ] }];
   const res = response(); await route('get', '/display').at(-1)(request(), res);
-  assert.equal(res.locals.assets[0].amount, 20); assert.equal(res.locals.assets[0].amountYen, 60000);
+  assert.equal(res.locals.assets[0].amount, 20); assert.equal(res.locals.assets[0].amountYen, 70000);
+  assert.equal(res.locals.assets[0].isCurrentValuation, true);
   assert.equal(res.locals.assets[1].amount, 0); assert.equal(res.locals.assets[1].amountYen, 0);
-  assert.equal(res.locals.totalYen, 60000); assert.equal(res.locals.showRateInfo, false);
+  assert.equal(res.locals.totalYen, 70000); assert.equal(res.locals.showRateInfo, true);
+  assert.equal(res.locals.stockPrices['1234'], 3500);
+  assert.equal(state.inventories[0].items[0].amountYen, 60000);
+});
+
+test('inventory save stores the valuation price and date for stock quantities', async () => {
+  const { state, route } = setup({ stockPrice: 3500 });
+  state.assets = [currentAsset({ asset_item: '株式', monetary_unit: '数量', code: '1234', amount: 10 })];
+  const now = new Date(); const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const req = request({ inventoryMonth: month, items: [{ asset: assetId, amount: '30', amountYen: '0' }] });
+  const res = response(); await route('post', '/inventory').at(-1)(req, res);
+  const item = state.saved[0].items[0];
+  assert.equal(item.amount, 30); assert.equal(item.unitPrice, 3500); assert.equal(item.amountYen, 105000);
+  assert(Number.isFinite(item.valuedAt?.getTime())); assert.equal(state.saved[0].totalYen, 105000);
 });
 
 test('invalid asset data and missing group are rejected before mutation', () => {

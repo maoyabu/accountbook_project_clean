@@ -221,27 +221,33 @@ async function getStockPriceFromNIkkei(stockCode) {
     return 1;
   }
 }
-// 円換算の計算を共通化
-async function calculateAssetYen(asset, rateCache = {}, stockCache = {}) {
-  if (asset.asset_item === '為替') {
+const isStockQuantityAsset = (asset) => asset.asset_item === '株式' && asset.monetary_unit === '数量';
+const isFxAsset = (asset) => asset.asset_item === '為替';
+// 株価・為替レートによって評価額が変わる（数量で管理する）資産か
+const isVariableAsset = (asset) => isFxAsset(asset) || (isStockQuantityAsset(asset) && Boolean(asset.code));
+
+// 表示時点の評価単価（為替レート・株価）。可変でない資産は null。
+async function getCurrentUnitPrice(asset, rateCache = {}, stockCache = {}) {
+  if (isFxAsset(asset)) {
     const code = asset.code || '$';
-    if (!rateCache[code]) {
+    if (!(code in rateCache)) {
       rateCache[code] = await getExchangeRate(code);
     }
-    return Math.round(asset.amount * rateCache[code]);
+    return rateCache[code];
   }
-
-  if (asset.asset_item === '株式' && asset.monetary_unit === '数量') {
-    const code = asset.code;
-    if (code) {
-      if (!stockCache[code]) {
-        stockCache[code] = await getStockPriceFromNIkkei(code);
-      }
-      return Math.round(asset.amount * stockCache[code]);
+  if (isStockQuantityAsset(asset) && asset.code) {
+    if (!(asset.code in stockCache)) {
+      stockCache[asset.code] = await getStockPriceFromNIkkei(asset.code);
     }
+    return stockCache[asset.code];
   }
+  return null;
+}
 
-  return Math.round(asset.amount);
+// 円換算の計算を共通化（quantity を省略すると登録内容の数量・金額を使う）
+async function calculateAssetYen(asset, rateCache = {}, stockCache = {}, quantity = asset.amount) {
+  const unitPrice = await getCurrentUnitPrice(asset, rateCache, stockCache);
+  return Math.round(Number(quantity || 0) * (unitPrice ?? 1));
 }
 
 // 棚卸し日を基準に株価を取得（なければ最新）
@@ -279,14 +285,23 @@ async function getStockPriceAtDate(stockCode, targetDate) {
   return getStockPriceFromNIkkei(stockCode);
 }
 
-async function calculateStockYenOnDate(asset, quantity, targetDate, stockCache = {}) {
-  const code = asset.code;
-  if (!code) return Math.round(quantity || 0);
-  const cacheKey = `${code}-${formatYearMonth(targetDate)}`;
-  if (!stockCache[cacheKey]) {
-    stockCache[cacheKey] = await getStockPriceAtDate(code, targetDate);
+const getMonthEnd = (monthStart) => new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0, 23, 59, 59);
+
+// 棚卸し時点の評価単価と評価日時。
+// 当月の棚卸しは現在の株価・レート、過去月の株価はその月末時点の終値で評価する。
+// 為替は過去レートの取得元がないため、常に保存時点のレートで評価する。
+async function getInventoryValuation(asset, targetMonth, caches, now = new Date()) {
+  if (!isVariableAsset(asset)) return { unitPrice: null, valuedAt: null };
+  const isPastMonth = targetMonth.getTime() < getMonthStart(now).getTime();
+  if (isPastMonth && isStockQuantityAsset(asset)) {
+    const cacheKey = `${asset.code}-${formatYearMonth(targetMonth)}`;
+    if (!(cacheKey in caches.stockDate)) {
+      caches.stockDate[cacheKey] = await getStockPriceAtDate(asset.code, getMonthEnd(targetMonth));
+    }
+    return { unitPrice: caches.stockDate[cacheKey], valuedAt: getMonthEnd(targetMonth) };
   }
-  return Math.round(quantity * stockCache[cacheKey]);
+  const unitPrice = await getCurrentUnitPrice(asset, caches.rate, caches.stock);
+  return { unitPrice, valuedAt: now };
 }
 
 // 棚卸し履歴をグラフ用の配列に整形
@@ -376,15 +391,13 @@ router.get('/inventory', ensureAuthenticated, async (req, res) => {
       inventoryMonth: { $lt: targetMonth }
     }).sort({ inventoryMonth: -1 }).populate('updatedBy', 'username displayname').populate('items.updatedBy', 'username displayname');
     const prefillInventory = targetInventory || previousInventory;
-    const rateCache = {};
-    const stockCache = {};
-    const stockDateCache = {};
+    const caches = { rate: {}, stock: {}, stockDate: {} };
     const inventoryRows = [];
 
     for (const asset of assets) {
       const fromInventory = prefillInventory?.items?.find((item) => item.asset?.toString() === asset._id.toString());
-      const isStockQuantity = asset.asset_item === '株式' && asset.monetary_unit === '数量';
-      const isFxQuantity = asset.asset_item === '為替';
+      const isStockQuantity = isStockQuantityAsset(asset);
+      const isFxQuantity = isFxAsset(asset);
       const amountFallback = isStockQuantity
         ? (typeof fromInventory?.amount === 'number' && !isNaN(fromInventory.amount) ? fromInventory.amount : asset.amount ?? 0)
         : isFxQuantity
@@ -394,19 +407,12 @@ router.get('/inventory', ensureAuthenticated, async (req, res) => {
 
       if (fromInventory) {
         amountYen = fromInventory.amountYen;
+      } else if (isStockQuantity || isFxQuantity) {
+        // 数量（株数・外貨）を棚卸し時点の単価で換算
+        const { unitPrice } = await getInventoryValuation(asset, targetMonth, caches);
+        amountYen = Math.round(Number(amountFallback || 0) * (unitPrice ?? 1));
       } else {
-        if (isStockQuantity) {
-          amountYen = await calculateStockYenOnDate(asset, amountFallback, targetMonth, stockDateCache);
-        } else if (isFxQuantity) {
-          // 為替は数量（外貨）から換算
-          const rateCode = asset.code || '$';
-          if (!rateCache[rateCode]) {
-            rateCache[rateCode] = await getExchangeRate(rateCode);
-          }
-          amountYen = Math.round(amountFallback * rateCache[rateCode]);
-        } else {
-          amountYen = await calculateAssetYen(asset, rateCache, stockCache);
-        }
+        amountYen = await calculateAssetYen(asset, caches.rate, caches.stock);
       }
 
       inventoryRows.push({
@@ -471,14 +477,14 @@ router.post('/inventory', ensureAuthenticated, async (req, res) => {
     const snapshotItems = [];
     const totalByCf = { '金融資産': 0, '実物資産': 0, '無形資産': 0, '負債': 0 };
     let totalYen = 0;
-    const stockDateCache = {};
-    const rateCache = {};
+    const caches = { rate: {}, stock: {}, stockDate: {} };
+    const savedAt = new Date();
 
     rawItems.forEach((input) => {
       const asset = assetMap.get(String(input.asset));
       if (!asset) return;
-      const isStockQuantity = asset.asset_item === '株式' && asset.monetary_unit === '数量';
-      const isFxQuantity = asset.asset_item === '為替';
+      const isStockQuantity = isStockQuantityAsset(asset);
+      const isFxQuantity = isFxAsset(asset);
       const quantity = Number(input.amount);
       const amountYenInput = Number(input.amountYen);
       const amountValue = isStockQuantity || isFxQuantity ? (isNaN(quantity) ? 0 : quantity) : (isNaN(amountYenInput) ? 0 : amountYenInput);
@@ -496,21 +502,18 @@ router.post('/inventory', ensureAuthenticated, async (req, res) => {
       });
     });
 
-    // 株式（数量入力）は換算を計算しつつ合計へ集計
+    // 株式・為替（数量入力）は棚卸し時点の単価で換算し、単価と評価日時も保存する。
+    // 保存した評価額は後から再計算しない（過去の棚卸しは棚卸し時点の評価額のまま残す）。
     for (const item of snapshotItems) {
       const asset = assetMap.get(String(item.asset));
       if (!asset) continue;
-      const isStockQuantity = asset.asset_item === '株式' && asset.monetary_unit === '数量';
-      const isFxQuantity = asset.asset_item === '為替';
-      if (isStockQuantity) {
-        const yenValue = await calculateStockYenOnDate(asset, item.amount, targetMonth, stockDateCache);
-        item.amountYen = yenValue;
-      } else if (isFxQuantity) {
-        const code = asset.code || '$';
-        if (!rateCache[code]) {
-          rateCache[code] = await getExchangeRate(code);
+      if (isStockQuantityAsset(asset) || isFxAsset(asset)) {
+        const { unitPrice, valuedAt } = await getInventoryValuation(asset, targetMonth, caches, savedAt);
+        item.amountYen = Math.round(Number(item.amount || 0) * (unitPrice ?? 1));
+        if (unitPrice != null) {
+          item.unitPrice = unitPrice;
+          item.valuedAt = valuedAt;
         }
-        item.amountYen = Math.round(item.amount * rateCache[code]);
       } else {
         item.amountYen = item.amount;
       }
@@ -648,15 +651,23 @@ router.get('/display', ensureAuthenticated, async (req, res) => {
         for (const asset of assets) {
           const inventoryItem = latestInventoryItems.get(String(asset._id));
           const displayAsset = asset.toObject();
-          // 棚卸し済みの資産は保存した数量・円換算金額をそのまま表示する。
+          // 棚卸し済みの資産は最新の棚卸しの数量・金額を表示する。
+          // 株式・為替など可変な資産は、その数量を表示時点の株価・レートで評価する。
           // 最新の棚卸しに含まれない新規資産は登録内容から計算する。
           if (inventoryItem) {
             displayAsset.amount = inventoryItem.amount;
             displayAsset.update_date = inventoryItem.updatedAt || latestInventory.updatedAt;
           }
-          const amountYen = inventoryItem
-            ? inventoryItem.amountYen
-            : await calculateAssetYen(asset, rateCache, stockPrices);
+          const isVariable = isVariableAsset(asset);
+          displayAsset.isCurrentValuation = isVariable;
+          let amountYen;
+          if (isVariable) {
+            amountYen = await calculateAssetYen(asset, rateCache, stockPrices, displayAsset.amount);
+          } else {
+            amountYen = inventoryItem
+              ? inventoryItem.amountYen
+              : await calculateAssetYen(asset, rateCache, stockPrices);
+          }
           totalYen += amountYen;
           if (Object.prototype.hasOwnProperty.call(totalByCf, asset.asset_cf)) totalByCf[asset.asset_cf] += amountYen;
           assetDisplayList.push({ ...displayAsset, amountYen });
