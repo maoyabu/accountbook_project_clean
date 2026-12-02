@@ -184,6 +184,24 @@ test('snapshot detail sorts saved asset names without changing the snapshot orde
   assert.deepEqual(items.map(item => item.content), ['預金', '口座10', '口座2']);
 });
 
+test('snapshot detail uses the overview name and tags while preserving valuation columns', () => {
+  const updatedAt = new Date('2026-11-01T00:00:00Z');
+  const items = [{ content: '<普通預金>', asset_cf: '金融資産', asset_item: '預貯金', code: '1234', amount: 2,
+    amountYen: 3000, unitPrice: 1500, updatedAt, updatedBy: { displayname: 'あおい' } }];
+  const html = ejs.render(fs.readFileSync(path.join(root, 'views/assets/historyDetail.ejs'), 'utf8'), {
+    layout() {}, monthValue: '2026-09', inventory: { items, updatedAt, totalYen: 3000 }, items
+  });
+  const $ = cheerio.load(html);
+  const cells = $('tbody tr').first().children('td');
+  assert.equal(cells.length, 4);
+  assert.equal(cells.first().children().first().attr('class'), 'finance-notice-title notice-asset-name');
+  assert.equal($('.notice-asset-name').text(), '<普通預金>');
+  assert.equal($('.notice-asset-tags .notice-chip').length, 2);
+  assert.equal(cells.eq(1).text(), '2');
+  assert.match(cells.eq(2).text(), /¥3,000.*単価 ¥1,500/);
+  assert.match(cells.eq(3).text(), /2026\/11\/1.*あおい/);
+});
+
 test('unified overview renders modals, dates, tags and escaped row data', () => {
   const render = assets => ejs.render(fs.readFileSync(path.join(root, 'views/assets/display.ejs'), 'utf8'), {
     layout() {}, assets, groupMembers: [{ _id: assetId, displayname: 'メンバー' }], inventoryCallout: null, latestInventory: null, totalYen: 200000,

@@ -556,7 +556,11 @@
 .asset-management-row[data-asset-cf="無形資産"] { --notice-accent: #bca769; }
 .asset-management-row[data-asset-cf="負債"] { --notice-accent: #ab7563; }
 .asset-management-row { cursor: context-menu; -webkit-touch-callout: none; }
-.asset-management-row .notice-asset-name { display: block; margin-bottom: 4px; }
+.notice-asset-page .notice-asset-name { display: block; margin-bottom: 4px; }
+.notice-asset-history-table tr[data-asset-cf="金融資産"] { --notice-accent: #537b66; }
+.notice-asset-history-table tr[data-asset-cf="実物資産"] { --notice-accent: #91a97f; }
+.notice-asset-history-table tr[data-asset-cf="無形資産"] { --notice-accent: #bca769; }
+.notice-asset-history-table tr[data-asset-cf="負債"] { --notice-accent: #ab7563; }
 .notice-asset-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .notice-asset-tags .notice-chip { margin: 0; }
 .notice-asset-dates { font-size: .7rem; }

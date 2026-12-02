@@ -8,11 +8,17 @@
   <div class="notice-asset-total my-3">資産合計 <strong>¥<%= Number(inventory.totalYen || 0).toLocaleString() %></strong></div>
   <p class="notice-asset-caption">保存時点の資産と、棚卸し時点の評価額を表示しています。現在の資産一覧から削除した項目も含まれます。</p>
   <div class="table-responsive">
-    <table class="table notice-asset-table">
+    <table class="table notice-asset-table notice-asset-history-table">
       <thead><tr><th>内容</th><th class="text-end">数量／金額</th><th class="text-end">円換算金額</th><th>更新日時</th></tr></thead>
       <tbody>
         <% items.forEach(item => { %>
-          <tr><td><span class="notice-chip"><%= item.asset_cf %></span><span class="notice-chip"><%= item.asset_item %></span><strong><%= item.content %></strong><% if (item.code) { %><div class="notice-asset-caption"><%= item.code %></div><% } %></td><td class="text-end"><%= Number(item.amount || 0).toLocaleString() %></td><td class="text-end fw-bold">¥<%= Number(item.amountYen || 0).toLocaleString() %><% if (item.unitPrice != null) { %><div class="notice-asset-caption fw-normal">単価 ¥<%= Number(item.unitPrice).toLocaleString() %><% if (item.valuedAt) { %>（<%= new Date(item.valuedAt).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo' }) %>時点）<% } %></div><% } %></td><td class="notice-asset-caption"><%= item.updatedAt ? new Date(item.updatedAt).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' }) : '-' %><br><%= item.updatedBy?.displayname || item.updatedBy?.username || '記録なし' %></td></tr>
+          <tr data-asset-cf="<%= item.asset_cf %>"><td class="finance-notice-content">
+            <strong class="finance-notice-title notice-asset-name"><%= item.content %></strong>
+            <div class="notice-asset-tags">
+              <span class="notice-chip notice-chip-cf"><%= item.asset_cf %></span>
+              <span class="notice-chip"><%= item.asset_item %></span>
+            </div>
+            <% if (item.code) { %><div class="notice-asset-caption"><%= item.code %></div><% } %></td><td class="text-end"><%= Number(item.amount || 0).toLocaleString() %></td><td class="text-end fw-bold">¥<%= Number(item.amountYen || 0).toLocaleString() %><% if (item.unitPrice != null) { %><div class="notice-asset-caption fw-normal">単価 ¥<%= Number(item.unitPrice).toLocaleString() %><% if (item.valuedAt) { %>（<%= new Date(item.valuedAt).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo' }) %>時点）<% } %></div><% } %></td><td class="notice-asset-caption"><%= item.updatedAt ? new Date(item.updatedAt).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' }) : '-' %><br><%= item.updatedBy?.displayname || item.updatedBy?.username || '記録なし' %></td></tr>
         <% }) %>
         <% if (!inventory.items?.length) { %><tr><td colspan="4" class="notice-empty">明細がありません。</td></tr><% } %>
       </tbody>
