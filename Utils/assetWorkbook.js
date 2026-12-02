@@ -12,7 +12,10 @@ function buildAssetWorkbook({ assets, totalYen, totalByCf, latestInventory }) {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('資産管理', {
     views: [{ showGridLines: false }],
-    pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 }
+    pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+      // ExcelJS の余白はインチ指定。画面で指定するセンチメートルから変換する。
+      margins: { left: 0.5 / 2.54, right: 0.5 / 2.54, top: 0.2 / 2.54, bottom: 0.2 / 2.54, header: 0, footer: 0 }
+    }
   });
   sheet.columns = [18, 20, 44, 18, 18, 26].map(width => ({ width }));
   const fill = color => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${color}` } });
@@ -68,14 +71,18 @@ function buildAssetWorkbook({ assets, totalYen, totalByCf, latestInventory }) {
     sheet.getCell(`A${row}`).fill = fill(category?.[1] || 'F6F9F6');
     sheet.getCell(`A${row}`).border = { left: { style: 'medium', color: { argb: `FF${category?.[2] || '537B66'}` } } };
     sheet.getRow(row + 2).height = 8;
+    for (let col = 1; col <= 6; col++) {
+      const cell = sheet.getRow(row + 1).getCell(col);
+      cell.border = { ...cell.border, bottom: { style: 'thin', color: { argb: 'FF000000' } } };
+    }
   });
   if (!assets.length) merged('A15:F15', '資産はまだ登録されていません。');
   sheet.eachRow(row => row.eachCell(cell => {
     const caption = cell.address === 'A3' || /^登録 /.test(String(cell.value)) || /^円換算金額/.test(String(cell.value));
-    cell.font = { name: 'Yu Gothic', size: caption ? 10 : 11, color: { argb: caption ? 'FF718075' : 'FF202E29' }, bold: !caption };
+    cell.font = { name: 'Meiryo', size: caption ? 10 : 11, color: { argb: caption ? 'FF718075' : 'FF202E29' }, bold: !caption };
     cell.alignment = { vertical: 'middle', wrapText: true, ...cell.alignment };
   }));
-  for (const address of ['A2', 'A5', 'E5', 'A13']) sheet.getCell(address).font = { name: 'Yu Gothic', size: 14, bold: true, color: { argb: 'FF365A40' } };
+  for (const address of ['A2', 'A5', 'E5', 'A13']) sheet.getCell(address).font = { name: 'Meiryo', size: 14, bold: true, color: { argb: 'FF365A40' } };
   sheet.pageSetup.printArea = `A1:F${sheet.rowCount}`;
   return workbook;
 }

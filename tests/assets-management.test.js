@@ -337,6 +337,19 @@ test('Excel export uses the overview valuation and restricts data to the active 
   assert.equal(sheet.getCell('E16').value, 350000);
   assert.equal(sheet.getCell('E15').alignment.horizontal, 'right');
   assert.equal(sheet.getCell('E16').alignment.horizontal, 'right');
+  sheet.eachRow(row => row.eachCell(cell => assert.equal(cell.font.name, 'Meiryo')));
+  for (let col = 1; col <= 6; col++) {
+    assert.equal(sheet.getRow(16).getCell(col).border.bottom.style, 'thin');
+    assert.equal(sheet.getRow(16).getCell(col).border.bottom.color.argb, 'FF000000');
+  }
+  assert.equal(sheet.pageSetup.paperSize, 9);
+  assert.equal(sheet.pageSetup.orientation, 'portrait');
+  assert.equal(sheet.pageSetup.fitToPage, true);
+  assert.equal(sheet.pageSetup.fitToWidth, 1);
+  assert.equal(sheet.pageSetup.fitToHeight, 0);
+  for (const [side, cm] of Object.entries({ left: 0.5, right: 0.5, top: 0.2, bottom: 0.2 })) {
+    assert(Math.abs(sheet.pageSetup.margins[side] * 2.54 - cm) < 0.00001);
+  }
   assert.notEqual(sheet.getCell('A7').fill.fgColor.argb, sheet.getCell('A8').fill.fgColor.argb);
   assert(!JSON.stringify(sheet.model).includes('SECRET'));
   assert.equal(state.queries[0][1].group, 'group-a');
