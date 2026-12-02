@@ -2,6 +2,7 @@ const FinanceUser = require('../models/users');
 const express = require('express');
 const router = express.Router();
 const Asset = require('../models/assets');
+const Group = require('../models/groups');
 const AssetInventory = require('../models/assetInventory');
 const { ensureAuthenticated } = require('../middleware');
 const { isLoggedIn, logAction } = require('../middleware');
@@ -134,6 +135,13 @@ router.get('/edit/:id', ensureAuthenticated, async (req, res) => {
 router.post('/update/:id', ensureAuthenticated, validateAssetInput, async (req, res) => {
   try {
     const { asset_cf, asset_item, code, content, amount, monetary_unit, secure_note } = req.body;
+    const registrant = req.body.createdBy;
+    if (registrant !== undefined) {
+      if (!mongoose.Types.ObjectId.isValid(registrant) || !await Group.exists({
+        _id: req.session.activeGroupId,
+        $or: [{ members: registrant }, { createdBy: registrant }]
+      })) return res.status(400).json({ ok: false, message: '登録者はグループのメンバーから選択してください' });
+    }
 
     const result = await Asset.findOneAndUpdate(
       { _id: req.params.id, group: req.session.activeGroupId },
@@ -144,6 +152,7 @@ router.post('/update/:id', ensureAuthenticated, validateAssetInput, async (req, 
         content,
         amount,
         monetary_unit,
+        ...(registrant !== undefined ? { createdBy: registrant } : {}),
         ...(secure_note !== undefined ? { secure_note } : {}), // 未編集の機密情報は維持する
         amountEditedAt: new Date(),
         update_date: new Date(),
@@ -679,10 +688,7 @@ async function renderAssetOverview(req, res, exportExcel = false) {
           assetDisplayList.push({ ...displayAsset, amountYen });
         }
         const collator = new Intl.Collator('ja', { numeric: true });
-        const userName = asset => asset.user?.displayname || asset.user?.username || '';
         assetDisplayList.sort((a, b) =>
-          collator.compare(userName(a), userName(b)) ||
-          collator.compare(String(a.user?._id || a.user || ''), String(b.user?._id || b.user || '')) ||
           collator.compare(a.content || '', b.content || '') ||
           collator.compare(String(a._id), String(b._id))
         );
@@ -696,7 +702,11 @@ async function renderAssetOverview(req, res, exportExcel = false) {
           res.setHeader('Cache-Control', 'no-store');
           return res.send(buffer);
         }
+        const group = await Group.findById(groupId).populate('members', 'username displayname').populate('createdBy', 'username displayname');
+        const groupMembers = [...new Map([...(group?.members || []), group?.createdBy].filter(member => member?._id).map(member => [String(member._id), member])).values()];
+        groupMembers.sort((a, b) => collator.compare(a.displayname || a.username || '', b.displayname || b.username || ''));
         res.render('assets/display', {
+            groupMembers,
             assets: assetDisplayList,
             totalYen,
             totalByCf,

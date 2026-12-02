@@ -10,6 +10,15 @@
         <div class="modal-body">
           <input type="hidden" id="assetIdField">
           <div id="assetFormError" class="alert alert-danger d-none" role="alert"></div>
+          <div id="assetRegistrantGroup" class="mb-3" style="display: none;">
+            <label for="assetCreatedBy">登録者</label>
+            <select name="createdBy" id="assetCreatedBy" class="form-control" disabled>
+              <option value="">グループのメンバーを選択してください</option>
+              <% groupMembers.forEach(member => { %>
+                <option value="<%= member._id %>"><%= member.displayname || member.username %></option>
+              <% }) %>
+            </select>
+          </div>
           <div class="row mb-3">
             <div class="col-md-4">
               <label for="asset_cf">資産区分<span style="color: red;">（*必須）</span></label>

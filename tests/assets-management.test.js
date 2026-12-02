@@ -38,6 +38,7 @@ function setup({ stockPrice } = {}) {
     if (name === 'express') return { Router: () => router };
     if (name === 'mongoose') return mongoose;
     if (name === '../models/assets') return Asset;
+    if (name === '../models/groups') return { findById: () => query({ members: [{ _id: assetId, displayname: 'メンバー' }] }), exists: async filter => filter.$or[0].members === assetId };
     if (name === '../models/assetInventory') return Inventory;
     if (name === '../middleware') return { ensureAuthenticated: () => {}, logAction: async () => {} };
     if (name === 'axios') return stockPrice == null ? {} : { get: async () => ({ data: stockHtml(stockPrice) }) };
@@ -84,14 +85,14 @@ test('overview uses the latest inventory amounts and sums the displayed assets',
   assert.equal(state.assets[0].amount, 200000);
 });
 
-test('overview sorts assets by user display name and then asset name in Japanese order', async () => {
+test('overview sorts assets by asset name in Japanese order regardless of registrant', async () => {
   const { state, route } = setup();
   const userA = { _id: 'user-a', displayname: 'あおい' };
   const userB = { _id: 'user-b', username: 'はる' };
   state.assets = [
-    currentAsset({ _id: '3', user: userB, content: '預金' }),
+    currentAsset({ _id: '3', user: userA, content: '預金' }),
     currentAsset({ _id: '2', user: userA, content: '口座10' }),
-    currentAsset({ _id: '1', user: userA, content: '口座2' })
+    currentAsset({ _id: '1', user: userB, content: '口座2' })
   ];
   const res = response(); await route('get', '/display').at(-1)(request(), res);
   assert.deepEqual(Array.from(res.locals.assets, asset => asset._id), ['1', '2', '3']);
@@ -171,7 +172,7 @@ test('snapshot detail preserves deleted assets and queries only the active group
 
 test('unified overview renders modals, dates, tags and escaped row data', () => {
   const render = assets => ejs.render(fs.readFileSync(path.join(root, 'views/assets/display.ejs'), 'utf8'), {
-    layout() {}, assets, inventoryCallout: null, latestInventory: null, totalYen: 200000,
+    layout() {}, assets, groupMembers: [{ _id: assetId, displayname: 'メンバー' }], inventoryCallout: null, latestInventory: null, totalYen: 200000,
     totalByCf: { 金融資産: 200000, 実物資産: 0, 無形資産: 0, 負債: 0 }, chartData: { labels: [], series: {} }, showRateInfo: false,
     asset_cfs: ['Please Choice', '金融資産'], current_assets: ['預貯金'], fixed_assets: [], intangible_assets: [], monetary_units: ['円']
   }, { filename: path.join(root, 'views/assets/display.ejs') });
@@ -224,7 +225,7 @@ function clientFixture() {
     };
   };
   const submitButton = element();
-  for (const id of ['asset_cf', 'current_asset_group', 'fixed_asset_group', 'intangible_asset_group', 'debt_group', 'assetModal', 'assetModalLabel', 'assetForm', 'newAssetBtn', 'unlockSecureNoteBtn', 'secureNoteAuthSection', 'verifySecureNoteBtn', 'secureNotePassword', 'secure_note', 'assetIdField', 'assetFormError', 'assetRowMenu', 'assetRowEdit', 'assetRowDelete', 'code', 'content', 'amount', 'monetary_unit', 'asset_item_current', 'asset_item_fixed', 'asset_item_intangible', 'asset_item_debt']) ids[id] = element();
+  for (const id of ['assetCreatedBy', 'assetRegistrantGroup', 'asset_cf', 'current_asset_group', 'fixed_asset_group', 'intangible_asset_group', 'debt_group', 'assetModal', 'assetModalLabel', 'assetForm', 'newAssetBtn', 'unlockSecureNoteBtn', 'secureNoteAuthSection', 'verifySecureNoteBtn', 'secureNotePassword', 'secure_note', 'assetIdField', 'assetFormError', 'assetRowMenu', 'assetRowEdit', 'assetRowDelete', 'code', 'content', 'amount', 'monetary_unit', 'asset_item_current', 'asset_item_fixed', 'asset_item_intangible', 'asset_item_debt']) ids[id] = element();
   const groupInputs = ['asset_item_current', 'asset_item_fixed', 'asset_item_intangible', 'asset_item_debt'];
   ['current_asset_group', 'fixed_asset_group', 'intangible_asset_group', 'debt_group'].forEach((name, i) => { ids[name].querySelectorAll = () => [ids[groupInputs[i]]]; });
   ids.assetForm.reset = () => { for (const id of ['asset_cf', 'code', 'content', 'amount', 'monetary_unit', ...groupInputs]) ids[id].value = ''; };
@@ -237,7 +238,7 @@ function clientFixture() {
     alert: message => { throw Error(message); },
     bootstrap: { Modal: function () { return { show() { shown++; } }; } },
     setTimeout: fn => { timer = fn; return 1; }, clearTimeout: () => { timer = null; },
-    FormData: class { *[Symbol.iterator]() { yield ['content', ids.content.value]; } },
+    FormData: class { delete() {} *[Symbol.iterator]() { yield ['content', ids.content.value]; } },
     fetch: async (url, options) => { requests.push({ url, options }); return { ok: !failure, json: async () => failure ? { ok: false, message: '保存失敗' } : url.startsWith('/secure-note/') ? { secure_note: '認証後の機密情報' } : { ok: true } }; }
   };
   vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/assetManagement.js'), 'utf8'), context);
@@ -348,4 +349,20 @@ test('successful edits navigate to a fresh document even from the asset list URL
   assert.equal(ui.requests[0].url, `/asset/update/${assetId}`);
   assert.match(ui.win.location.href, /^\/asset\/display\?saved=\d+#assetList$/);
   assert.equal(ui.ids.assetForm.dataset.saving, '0');
+});
+
+ test('registrant changes accept group members and reject outsiders', async () => {
+  const { state, route } = setup(); state.assets = [currentAsset()];
+  const update = route('post', '/update/:id').at(-1);
+  const accepted = response();
+  await update(request({ ...assetData, createdBy: assetId }), accepted);
+  assert.equal(accepted.body.ok, true);
+  assert.equal(state.queries.find(item => item[0] === 'update')[2].createdBy, assetId);
+  state.queries = [];
+  for (const createdBy of [inventoryId, 'invalid', '']) {
+    const rejected = response();
+    await update(request({ ...assetData, createdBy }), rejected);
+    assert.equal(rejected.statusCode, 400);
+  }
+  assert.equal(state.queries.length, 0);
 });

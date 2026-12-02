@@ -55,7 +55,7 @@
     </div>
     <div class="notice-asset-list" role="list" aria-label="現在の資産明細">
       <% assets.forEach(asset => {
-        const assetPayload = { id: String(asset._id), asset_cf: asset.asset_cf, asset_item: asset.asset_item, code: asset.code || '', content: asset.content || '', amount: asset.amount, monetary_unit: asset.monetary_unit };
+        const assetPayload = { id: String(asset._id), createdBy: String(asset.createdBy?._id || asset.createdBy || asset.user?._id || asset.user || ''), asset_cf: asset.asset_cf, asset_item: asset.asset_item, code: asset.code || '', content: asset.content || '', amount: asset.amount, monetary_unit: asset.monetary_unit };
       %>
         <div class="finance-notice-row asset-management-row" role="listitem" data-id="<%= asset._id %>" data-asset="<%= JSON.stringify(assetPayload) %>" data-asset-cf="<%= asset.asset_cf %>" tabindex="0" aria-haspopup="menu" aria-label="右クリックまたは長押しで編集・削除">
           <div class="finance-notice-content">

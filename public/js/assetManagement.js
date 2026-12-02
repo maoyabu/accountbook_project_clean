@@ -50,6 +50,10 @@
 
     function fillForm(asset) {
       assetForm.reset();
+      const registrantSelect = document.getElementById('assetCreatedBy');
+      document.getElementById('assetRegistrantGroup').style.display = asset ? 'block' : 'none';
+      registrantSelect.disabled = !asset;
+      registrantSelect.value = asset?.createdBy || '';
       document.getElementById('assetFormError').classList.add('d-none');
       authSection.style.display = "none";
       passwordInput.value = '';
@@ -174,9 +178,12 @@
       if (assetForm.dataset.saving === '1') return;
       const error = document.getElementById('assetFormError');
       const submit = assetForm.querySelector('[type="submit"]');
+      // 登録者未選択の場合は既存の登録者を維持する。
+      const formData = new FormData(assetForm);
+      if (!document.getElementById('assetCreatedBy').value) formData.delete('createdBy');
       assetForm.dataset.saving = '1'; submit.disabled = true; error.classList.add('d-none');
       try {
-        const response = await fetch(assetForm.action, { method: 'POST', headers: { Accept: 'application/json' }, body: new URLSearchParams(new FormData(assetForm)) });
+        const response = await fetch(assetForm.action, { method: 'POST', headers: { Accept: 'application/json' }, body: new URLSearchParams(formData) });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.message || '保存できませんでした');
         window.location.href = `/asset/display?saved=${Date.now()}#assetList`;
