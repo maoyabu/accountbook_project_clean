@@ -59,9 +59,12 @@
       %>
         <div class="finance-notice-row asset-management-row" role="listitem" data-id="<%= asset._id %>" data-asset="<%= JSON.stringify(assetPayload) %>" data-asset-cf="<%= asset.asset_cf %>" tabindex="0" aria-haspopup="menu" aria-label="右クリックまたは長押しで編集・削除">
           <div class="finance-notice-content">
-            <span class="notice-chip notice-chip-cf"><%= asset.asset_cf %></span>
-            <span class="notice-chip"><%= asset.asset_item %></span>
-            <strong class="finance-notice-title"><%= asset.content %></strong>
+            <strong class="finance-notice-title notice-asset-name"><%= asset.content %></strong>
+            <div class="notice-asset-tags">
+              <span class="notice-chip notice-chip-cf"><%= asset.asset_cf %></span>
+              <span class="notice-chip"><%= asset.asset_item %></span>
+              <span class="notice-chip notice-chip-tag notice-asset-creator">登録者: <%= asset.createdBy?.displayname || asset.createdBy?.username || asset.user?.displayname || asset.user?.username || '不明' %></span>
+            </div>
             <% if (asset.code) { %><span class="notice-asset-caption"><%= asset.code %></span><% } %>
           </div>
           <div class="finance-notice-meta notice-asset-dates">

@@ -180,7 +180,18 @@ test('unified overview renders modals, dates, tags and escaped row data', () => 
   assert.equal($('a[href="/asset/export/excel"]').length, 1);
   assert.equal($('#newAssetBtn').length, 1); assert.equal($('#assetModal').length, 1); assert.equal($('#assetForm').length, 1);
   assert.equal($('.asset-management-row button').length, 0); assert.equal($('#assetRowMenu [role="menuitem"]').length, 2);
-  assert.equal($('.asset-management-row .notice-chip').length, 2);
+  assert.equal($('.asset-management-row .notice-chip').length, 3);
+  assert.equal($('.notice-asset-creator').text(), '登録者: 不明');
+  assert.equal($('.finance-notice-content').children().first().hasClass('notice-asset-name'), true);
+  for (const [people, expected] of [
+    [{ createdBy: { displayname: '<登録者>', username: 'creator' }, user: { displayname: '所有者' } }, '<登録者>'],
+    [{ createdBy: { username: 'creator' } }, 'creator'],
+    [{ user: { displayname: '旧データの登録者' } }, '旧データの登録者']
+  ]) {
+    const tagged = cheerio.load(render([{ ...assetData, ...people }]));
+    assert.equal(tagged('.notice-asset-creator').text(), `登録者: ${expected}`);
+    assert.equal(tagged('.notice-asset-creator').children().length, 0);
+  }
   assert.equal(JSON.parse($('.asset-management-row').attr('data-asset')).content, content);
   assert.equal($('.asset-management-row script').length, 0); assert(!$.html().includes('NEVER_RENDER_THIS_NOTE'));
   assert($('.notice-asset-dates').text().includes('登録')); assert($('.notice-asset-dates').text().includes('更新'));
