@@ -636,7 +636,8 @@ router.get('/display', ensureAuthenticated, async (req, res) => {
           req.flash('error', 'アクティブなグループが選択されていません');
           return res.redirect('/group_list');
         }
-        const assets = await Asset.find({ group: groupId }).sort({ entry_date: -1 })
+        const assets = await Asset.find({ group: groupId })
+          .populate('user', 'username displayname')
           .populate('createdBy', 'username displayname').populate('updatedBy', 'username displayname');
         const inventories = await AssetInventory.find({ group: groupId }).sort({ inventoryMonth: 1 });
         const latestInventory = inventories[inventories.length - 1] || null;
@@ -672,6 +673,14 @@ router.get('/display', ensureAuthenticated, async (req, res) => {
           if (Object.prototype.hasOwnProperty.call(totalByCf, asset.asset_cf)) totalByCf[asset.asset_cf] += amountYen;
           assetDisplayList.push({ ...displayAsset, amountYen });
         }
+        const collator = new Intl.Collator('ja', { numeric: true });
+        const userName = asset => asset.user?.displayname || asset.user?.username || '';
+        assetDisplayList.sort((a, b) =>
+          collator.compare(userName(a), userName(b)) ||
+          collator.compare(String(a.user?._id || a.user || ''), String(b.user?._id || b.user || '')) ||
+          collator.compare(a.content || '', b.content || '') ||
+          collator.compare(String(a._id), String(b._id))
+        );
         res.render('assets/display', {
             assets: assetDisplayList,
             totalYen,

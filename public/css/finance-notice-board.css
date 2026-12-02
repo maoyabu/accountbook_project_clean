@@ -575,8 +575,8 @@
 .notice-asset-page .notice-inventory-table td:first-child { min-width: 220px; }
 @media (max-width: 575px) {
   .notice-asset-page .asset-management-row { grid-template-areas: "content content more" "amount amount more" "meta meta more"; row-gap: 6px; }
-  .notice-asset-page .asset-management-row .finance-notice-amount { justify-self: start; }
-  .notice-asset-page .asset-management-row .finance-notice-amount > .notice-asset-caption { display: inline !important; margin-right: 8px; }
+  .notice-asset-page .asset-management-row .finance-notice-amount { justify-self: end; }
+  .notice-asset-page .asset-management-row .finance-notice-amount > .notice-asset-caption { display: block !important; }
   .notice-asset-page table.notice-inventory-table, .notice-asset-page .notice-inventory-table tbody { display: block; min-width: 0; width: 100%; }
   .notice-asset-page .notice-inventory-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .notice-asset-page .notice-inventory-table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) 142px; grid-template-areas: "content content" "amount action"; gap: 10px; border-bottom: 1px solid #d9e3dd; padding: 14px 0; }
@@ -669,3 +669,13 @@
   --bs-table-bg:var(--regular-row-bg);--bs-table-accent-bg:transparent;
   background-color:var(--regular-row-bg) !important;color:#293b30;box-shadow:none !important;
 }
+
+/* 資産内訳は区分ごとに色分けし、名称と金額の対応を読み取りやすくする。 */
+.notice-asset-page .notice-asset-summary .asset-summary-financial { --asset-summary-bg: #edf4ef; --asset-summary-accent: #537b66; }
+.notice-asset-page .notice-asset-summary .asset-summary-physical { --asset-summary-bg: #f1f5e9; --asset-summary-accent: #91a97f; }
+.notice-asset-page .notice-asset-summary .asset-summary-intangible { --asset-summary-bg: #faf5e7; --asset-summary-accent: #bca769; }
+.notice-asset-page .notice-asset-summary .asset-summary-debt { --asset-summary-bg: #faf0eb; --asset-summary-accent: #ab7563; }
+.notice-asset-page .notice-asset-summary td { background: var(--asset-summary-bg); box-shadow: none; border-bottom: 3px solid #fff; }
+.notice-asset-page .notice-asset-summary td:first-child { border-left: 4px solid var(--asset-summary-accent); }
+.notice-asset-page .notice-asset-summary td:last-child { font-weight: 700; }
+.notice-asset-page .asset-management-row .finance-notice-amount { text-align: right; justify-self: end; }

@@ -26,20 +26,20 @@
       <% const totalValue = Number(totalYen || 0); %>
       <% const totalClass = totalValue >= 0 ? 'asset-total-positive' : 'asset-total-negative'; %>
       <h4 class="asset-total-badge <%= totalClass %>">資産合計　¥<%= totalValue.toLocaleString() %></h4>
-      <table class="table borderless mt-3">
-        <tr>
+      <table class="table borderless mt-3 notice-asset-summary">
+        <tr class="asset-summary-financial">
           <td>金融資産</td>
           <td class="text-end">¥<%= totalByCf['金融資産'].toLocaleString() %></td>
         </tr>
-        <tr>
+        <tr class="asset-summary-physical">
           <td>実物資産</td>
           <td class="text-end">¥<%= totalByCf['実物資産'].toLocaleString() %></td>
         </tr>
-        <tr>
+        <tr class="asset-summary-intangible">
           <td>無形資産</td>
           <td class="text-end">¥<%= totalByCf['無形資産'].toLocaleString() %></td>
         </tr>
-        <tr>
+        <tr class="asset-summary-debt">
           <td>負債</td>
           <td class="text-end">¥<%= totalByCf['負債'].toLocaleString() %></td>
         </tr>

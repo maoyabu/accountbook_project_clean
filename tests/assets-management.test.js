@@ -83,6 +83,20 @@ test('overview uses the latest inventory amounts and sums the displayed assets',
   assert.equal(state.assets[0].amount, 200000);
 });
 
+test('overview sorts assets by user display name and then asset name in Japanese order', async () => {
+  const { state, route } = setup();
+  const userA = { _id: 'user-a', displayname: 'あおい' };
+  const userB = { _id: 'user-b', username: 'はる' };
+  state.assets = [
+    currentAsset({ _id: '3', user: userB, content: '預金' }),
+    currentAsset({ _id: '2', user: userA, content: '口座10' }),
+    currentAsset({ _id: '1', user: userA, content: '口座2' })
+  ];
+  const res = response(); await route('get', '/display').at(-1)(request(), res);
+  assert.deepEqual(Array.from(res.locals.assets, asset => asset._id), ['1', '2', '3']);
+  assert.equal(res.locals.totalYen, 600000);
+});
+
 test('overview falls back to registered amounts for assets without inventory', async () => {
   for (const inventories of [[], [{ inventoryMonth: new Date('2026-09-01'), items: [], totalByCf: {} }]]) {
     const { state, route } = setup(); state.assets = [currentAsset()]; state.inventories = inventories;
