@@ -2229,9 +2229,30 @@ th.sticky-col2 {
 table td, table th {
     border: none !important;
 }
+/* 縦横ともラッパー内でスクロールさせ、月見出し(thead)と項目列(sticky-col)を固定表示する */
 .dashboard-yearly-wrap {
-    overflow-x: auto;
+    overflow: auto;
+    max-height: calc(100vh - 160px);
+    max-height: calc(100dvh - 160px);
+    min-height: 320px;
     -webkit-overflow-scrolling: touch;
+}
+.dashboard-yearly-wrap .dashboard-yearly {
+    margin-bottom: 0;
+}
+/* 見出し行は本文の固定列より前面に */
+.dashboard-yearly thead th {
+    position: sticky;
+    top: 0;
+    z-index: 12;
+}
+.dashboard-yearly thead th.sticky-col {
+    left: 0;
+    z-index: 14;
+}
+.dashboard-yearly thead th.sticky-col2 {
+    left: 110px;
+    z-index: 13;
 }
 .dashboard-yearly-main {
     max-width: none;
