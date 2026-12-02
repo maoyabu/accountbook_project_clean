@@ -2111,7 +2111,8 @@ router.get('/dashboard/monthly-m', isLoggedIn, async (req, res) => {
     viewType: 'user',
     fiscalStartMonth,
     cumulativeRangeLabel: cumulativeMeta.label,
-    fiscalYear
+    fiscalYear,
+    mainClass: 'container dashboard-monthly-main'
   });
 });
 
@@ -2337,7 +2338,7 @@ router.get('/dashboard/monthly-calendar-m-exls', isLoggedIn, async (req, res) =>
 router.get('/dashboard/monthly-g', isLoggedIn, async (req, res) => {
   try {
     const dashboardData = await buildMonthlyGroupDashboardData(req);
-    res.render('dashboard/monthly', dashboardData);
+    res.render('dashboard/monthly', { ...dashboardData, mainClass: 'container dashboard-monthly-main' });
   } catch (err) {
     console.error('❌ 月次集計ルートエラー:', err);
     res.status(500).send('月次集計エラー');

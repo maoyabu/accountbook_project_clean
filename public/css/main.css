@@ -2304,7 +2304,7 @@ table td, table th {
 .dashboard-yearly-main {
     max-width: none;
     width: 100%;
-    margin: 120px 0;
+    margin: 76px 0 16px;
     padding-left: 8px;
     padding-right: 8px;
 }
@@ -2328,9 +2328,41 @@ table td, table th {
 .dashboard-calendar-main {
     max-width: none;
     width: 100%;
-    margin: 72px 0 16px;
+    margin: 76px 0 16px;
     padding-left: 8px;
     padding-right: 8px;
+}
+
+/* 月次・年次・カレンダー: 固定ナビ(約56px)の下に約20pxの余白だけ空ける */
+.dashboard-monthly-main {
+    margin-top: 76px;
+}
+.dashboard-monthly-main,
+.dashboard-yearly-main,
+.dashboard-calendar-main {
+    padding-top: 0;
+}
+.dashboard-monthly-main > .finance-notice-board,
+.dashboard-yearly-main > .finance-notice-board,
+.dashboard-calendar-main > .finance-notice-board {
+    margin-top: 0;
+}
+.dashboard-monthly-main .notice-monthly-page > .card:first-of-type {
+    margin-top: 0 !important;
+}
+.dashboard-monthly-main .notice-monthly-page > .card:first-of-type > .card-body,
+.dashboard-monthly-main .notice-monthly-page > .card:first-of-type .notice-summary-toolbar {
+    padding-top: 0;
+}
+.dashboard-calendar-main .notice-calendar-page > .card:first-of-type .notice-calendar-toolbar {
+    padding-top: 0 !important;
+}
+@media (max-width: 768px) {
+    .dashboard-monthly-main,
+    .dashboard-yearly-main,
+    .dashboard-calendar-main {
+        margin-top: 68px;
+    }
 }
 
 .dashboard-calendar-wrap {
