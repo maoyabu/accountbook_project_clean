@@ -2246,13 +2246,60 @@ table td, table th {
     top: 0;
     z-index: 12;
 }
-.dashboard-yearly thead th.sticky-col {
-    left: 0;
+/* 左側の固定列: [上位カテゴリー] 項目 [タグ] 予算（タグ表示時は予算は固定しない） */
+.dashboard-yearly .yf-category,
+.dashboard-yearly .yf-item,
+.dashboard-yearly .yf-tag,
+.dashboard-yearly .yf-budget {
+    position: sticky;
+    z-index: 11;
+    box-sizing: border-box;
+}
+.dashboard-yearly .yf-category,
+.dashboard-yearly .yf-item {
+    width: 110px;
+    min-width: 110px;
+    max-width: 110px;
+    white-space: normal;
+    word-break: break-word;
+}
+.dashboard-yearly .yf-tag,
+.dashboard-yearly .yf-budget {
+    width: 100px;
+    min-width: 100px;
+    max-width: 100px;
+}
+.dashboard-yearly .yf-tag {
+    white-space: normal;
+    word-break: break-word;
+}
+.dashboard-yearly .yf-budget {
+    white-space: nowrap;
+}
+.dashboard-yearly .yf-category { left: 0; }
+.dashboard-yearly .yf-item { left: 0; }
+.dashboard-yearly.has-category .yf-item { left: 110px; }
+.dashboard-yearly .yf-tag { left: 110px; }
+.dashboard-yearly.has-category .yf-tag { left: 220px; }
+.dashboard-yearly .yf-budget { left: 110px; }
+.dashboard-yearly.has-category .yf-budget { left: 220px; }
+.dashboard-yearly.has-tag .yf-budget {
+    position: static;
+    width: auto;
+    max-width: none;
+}
+.dashboard-yearly.has-tag thead th.yf-budget {
+    position: sticky;
+    left: auto;
+}
+.dashboard-yearly thead th.yf-category,
+.dashboard-yearly thead th.yf-item,
+.dashboard-yearly thead th.yf-tag,
+.dashboard-yearly thead th.yf-budget {
     z-index: 14;
 }
-.dashboard-yearly thead th.sticky-col2 {
-    left: 110px;
-    z-index: 13;
+.dashboard-yearly.has-tag thead th.yf-budget {
+    z-index: 12;
 }
 .dashboard-yearly-main {
     max-width: none;

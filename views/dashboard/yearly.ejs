@@ -48,18 +48,18 @@
   <div class="card mb-3 rounded">
     <div class="card-body notice-summary-body">
       <div class="dashboard-yearly-wrap">
-        <table class="table table-bordered table-sm text-end dashboard-yearly" style="table-layout: auto;">
+        <table class="table table-bordered table-sm text-end dashboard-yearly <%= showCategorySummary ? 'has-category' : '' %> <%= showTagSummary ? 'has-tag' : '' %>" style="table-layout: auto;">
           <!-- <table class="table table-bordered table-sm text-end align-middle" style="width: 80%; margin: auto; table-layout: auto;"> -->
           <thead>
             <tr>
               <% if (showCategorySummary) { %>
-                <th class="sticky-top sticky-col header-fixed" style="border-left: none; border-right: none;">上位カテゴリー</th>
+                <th class="sticky-top yf-category header-fixed" style="border-left: none; border-right: none;">上位カテゴリー</th>
               <% } %>
-              <th class="sticky-top <%= showCategorySummary ? '' : 'sticky-col' %> header-fixed" style="border-left: none; border-right: none;">項目</th>
+              <th class="sticky-top yf-item header-fixed" style="border-left: none; border-right: none;">項目</th>
               <% if (showTagSummary) { %>
-                <th class="sticky-top header-fixed" style="background-color: #44616D; color: white; border-left: none; border-right: none;">タグ</th>
+                <th class="sticky-top yf-tag header-fixed" style="background-color: #44616D; color: white; border-left: none; border-right: none;">タグ</th>
               <% } %>
-              <th class="sticky-top <%= showTagSummary ? '' : 'sticky-col2' %> header-fixed" style="border-left: none; border-right: none;">予算</th>
+              <th class="sticky-top yf-budget header-fixed" style="border-left: none; border-right: none;">予算</th>
               <% (fiscalMonths || []).forEach((m) => { %>
               <th class="sticky-top" style="background-color: #44616D; color: white; border-left: none; border-right: none;"><%= m %>月</th>
               <% }) %>
@@ -74,10 +74,10 @@
             %>
             <% cfList.forEach((cf, index) => { %>
               <tr class="<%= index % 2 === 0 ? 'table-light' : 'table-info' %>">
-                <% if (showCategorySummary) { %><td class="sticky-col"></td><% } %>
-                <td class="<%= showCategorySummary ? '' : 'sticky-col' %> fw-bold text-center"><%= cf %></td>
-                <% if (showTagSummary) { %><td></td><% } %>
-                <td class="<%= showTagSummary ? '' : 'sticky-col2' %>"><%= totalBudgets[cf]?.toLocaleString() || '0' %></td>
+                <% if (showCategorySummary) { %><td class="yf-category"></td><% } %>
+                <td class="yf-item fw-bold text-center"><%= cf %></td>
+                <% if (showTagSummary) { %><td class="yf-tag"></td><% } %>
+                <td class="yf-budget"><%= totalBudgets[cf]?.toLocaleString() || '0' %></td>
                 <% (fiscalMonths || []).forEach((m, idx) => { const mIndex = idx + 1; %>
                   <td>
                     <a
@@ -103,10 +103,10 @@
         
             <!-- 収支計 -->
             <tr class="table-warning">
-              <% if (showCategorySummary) { %><td class="sticky-col"></td><% } %>
-              <td class="<%= showCategorySummary ? '' : 'sticky-col' %> fw-bold text-center">収支</td>
-              <% if (showTagSummary) { %><td></td><% } %>
-              <td class="<%= showTagSummary ? '' : 'sticky-col2' %>"></td>
+              <% if (showCategorySummary) { %><td class="yf-category"></td><% } %>
+              <td class="yf-item fw-bold text-center">収支</td>
+              <% if (showTagSummary) { %><td class="yf-tag"></td><% } %>
+              <td class="yf-budget"></td>
               <% for (let m = 1; m <= fiscalMonths.length; m++) {
                 const income = monthlySummary[m]?.['収入'] || 0;
                 const save = monthlySummary[m]?.['貯蓄'] || 0;
@@ -135,10 +135,10 @@
                 const categoryDiff = category.budget * budgetMonthCount - category.total;
               %>
                 <tr class="table-primary fw-bold yearly-category-row" style="--yearly-category-color: <%= categoryColors[index % categoryColors.length] %>;">
-                  <td class="sticky-col text-start" style="background-color: <%= categoryColors[index % categoryColors.length] %>;"><i class="fa-solid fa-layer-group me-1"></i><%= category.name %></td>
-                  <td class="text-start" style="background-color: <%= categoryColors[index % categoryColors.length] %>;">合計</td>
-                  <% if (showTagSummary) { %><td></td><% } %>
-                  <td class="<%= showTagSummary ? '' : 'sticky-col2' %>"><%= category.budget.toLocaleString() %></td>
+                  <td class="yf-category text-start" style="background-color: <%= categoryColors[index % categoryColors.length] %>;"><i class="fa-solid fa-layer-group me-1"></i><%= category.name %></td>
+                  <td class="yf-item text-start" style="background-color: <%= categoryColors[index % categoryColors.length] %>;">合計</td>
+                  <% if (showTagSummary) { %><td class="yf-tag"></td><% } %>
+                  <td class="yf-budget"><%= category.budget.toLocaleString() %></td>
                   <% (fiscalMonths || []).forEach((m, idx) => { %>
                     <td><%= (category.monthlyTotals[idx + 1] || 0).toLocaleString() %></td>
                   <% }) %>
@@ -172,10 +172,10 @@
               }) : [];
             %>
                 <tr class="<%= index % 2 === 0 ? 'table-light' : 'table-info' %> <%= parentCategoryIndex >= 0 && tagList.length === 0 ? 'yearly-expense-item-end' : '' %> <%= showCategorySummary && parentCategoryColor ? 'yearly-category-row' : '' %>" style="<%= showCategorySummary && parentCategoryColor ? `--yearly-category-color: ${parentCategoryColor};` : '' %>">
-                <% if (showCategorySummary) { %><td class="sticky-col text-start" style="<%= parentCategoryColor ? `background-color: ${parentCategoryColor};` : '' %>"><%= parentCategoryNames.join('、') || '-' %></td><% } %>
-                <td class="<%= showCategorySummary ? '' : 'sticky-col' %> text-start" style="<%= showCategorySummary && parentCategoryColor ? `background-color: ${parentCategoryColor};` : '' %>"><%= item %></td>
-                <% if (showTagSummary) { %><td></td><% } %>
-                <td class="<%= showTagSummary ? '' : 'sticky-col2' %>"><%= budgetMap[item]?.toLocaleString() || '0' %></td>
+                <% if (showCategorySummary) { %><td class="yf-category text-start" style="<%= parentCategoryColor ? `background-color: ${parentCategoryColor};` : '' %>"><%= parentCategoryNames.join('、') || '-' %></td><% } %>
+                <td class="yf-item text-start" style="<%= showCategorySummary && parentCategoryColor ? `background-color: ${parentCategoryColor};` : '' %>"><%= item %></td>
+                <% if (showTagSummary) { %><td class="yf-tag"></td><% } %>
+                <td class="yf-budget"><%= budgetMap[item]?.toLocaleString() || '0' %></td>
                 <% (fiscalMonths || []).forEach((m, idx) => { const mIndex = idx + 1; %>
                   <td>
                     <a
@@ -206,10 +206,10 @@
                   const tagQuery = tag === '他' ? '__none__' : tag;
                 %>
                   <tr class="<%= index % 2 === 0 ? 'table-light' : 'table-info' %> <%= parentCategoryIndex >= 0 && tagIndex === tagList.length - 1 ? 'yearly-expense-item-end' : '' %> <%= showCategorySummary && parentCategoryColor ? 'yearly-category-row' : '' %>" style="<%= showCategorySummary && parentCategoryColor ? `--yearly-category-color: ${parentCategoryColor};` : '' %>">
-                    <% if (showCategorySummary) { %><td class="sticky-col"></td><% } %>
-                    <td class="<%= showCategorySummary ? '' : 'sticky-col' %>"></td>
-                    <td class="text-start ps-3"><%= tag %></td>
-                    <td></td>
+                    <% if (showCategorySummary) { %><td class="yf-category"></td><% } %>
+                    <td class="yf-item"></td>
+                    <td class="yf-tag text-start ps-3"><%= tag %></td>
+                    <td class="yf-budget"></td>
                     <% (fiscalMonths || []).forEach((m, idx) => { const mIndex = idx + 1; const tagAmount = monthlyExpenseTagDetail?.[mIndex]?.[item]?.[tag] || 0; %>
                       <td>
                         <a
