@@ -18,6 +18,37 @@ const intangible_assets = ['Please Choice','著作権','商標権','特許','そ
 const debt = ['Please Choice','住宅ローン','自動車ローン','その他ローン','その他負債'];
 const monetary_units = ['Please Choice','円','$','数量',];
 
+const assetCollator = new Intl.Collator('ja', { numeric: true });
+function compareAssets(a, b) {
+  const order = value => Number.isFinite(value.displayOrder) ? value.displayOrder : Infinity;
+  const category = value => { const i = asset_cfs.indexOf(value.asset_cf); return i > 0 ? i : asset_cfs.length; };
+  return order(a) - order(b) || category(a) - category(b) ||
+    assetCollator.compare(a.content || '', b.content || '') ||
+    assetCollator.compare(String(a.asset || a._id || ''), String(b.asset || b._id || ''));
+}
+
+// 並び順はアクティブなグループ内の資産だけに保存する。
+router.post('/order', ensureAuthenticated, async (req, res) => {
+  try {
+    const group = req.session.activeGroupId;
+    if (!group) return res.status(403).json({ ok: false, message: 'グループを選択してください' });
+    const ids = req.body.ids;
+    if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string' || !mongoose.Types.ObjectId.isValid(id)) || new Set(ids).size !== ids.length)
+      return res.status(400).json({ ok: false, message: '並び順が無効です' });
+    const assets = await Asset.find({ group });
+    const existing = new Set(assets.map(asset => String(asset._id)));
+    if (ids.length !== existing.size || ids.some(id => !existing.has(id)))
+      return res.status(409).json({ ok: false, message: '資産一覧が変更されています。再読み込みしてください' });
+    await Asset.bulkWrite(ids.map((id, displayOrder) => ({ updateOne: {
+      filter: { _id: id, group }, update: { $set: { displayOrder } }
+    } })));
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('資産並び順の保存エラー:', err);
+    res.status(500).json({ ok: false, message: '並び順を保存できませんでした' });
+  }
+});
+
 const QUARTER_MONTHS = [2, 5, 8, 11]; // 3, 6, 9, 12
 
 // 棚卸しを行える直近（かつ過ぎていない）四半期の開始月を返す。3/6/9/12基準。
@@ -393,7 +424,7 @@ router.get('/inventory', ensureAuthenticated, async (req, res) => {
       return res.redirect(`/asset/inventory?month=${formatYearMonth(latestAllowedMonth)}`);
     }
 
-    const assets = await Asset.find({ group: groupId }).sort({ asset_cf: 1, asset_item: 1, entry_date: -1 });
+    const assets = (await Asset.find({ group: groupId })).sort(compareAssets);
     const latestInventory = await AssetInventory.findOne({ group: groupId }).sort({ inventoryMonth: -1 }).populate('updatedBy', 'username displayname').populate('items.updatedBy', 'username displayname');
     const targetInventory = await AssetInventory.findOne({ group: groupId, inventoryMonth: targetMonth }).populate('updatedBy', 'username displayname').populate('items.updatedBy', 'username displayname');
     const previousInventory = await AssetInventory.findOne({
@@ -632,10 +663,11 @@ router.get('/history/:id', ensureAuthenticated, async (req, res) => {
     const inventory = await AssetInventory.findOne({ _id: req.params.id, group: req.session.activeGroupId })
       .populate('updatedBy', 'username displayname').populate('items.updatedBy', 'username displayname');
     if (!inventory) return res.status(404).send('棚卸履歴が見つかりません');
-    const collator = new Intl.Collator('ja', { numeric: true });
-    const items = [...(inventory.items || [])].sort((a, b) =>
-      collator.compare(a.content || '', b.content || '')
-    );
+    const currentAssets = await Asset.find({ group: req.session.activeGroupId });
+    const orders = new Map(currentAssets.map(asset => [String(asset._id), asset.displayOrder]));
+    const items = [...(inventory.items || [])].map(item => ({
+      ...(item.toObject ? item.toObject() : item), displayOrder: orders.get(String(item.asset))
+    })).sort(compareAssets);
     res.render('assets/historyDetail', { inventory, items, monthValue: formatYearMonth(inventory.inventoryMonth) });
   } catch (err) {
     console.error('棚卸詳細の取得エラー:', err);
@@ -692,10 +724,7 @@ async function renderAssetOverview(req, res, exportExcel = false) {
           assetDisplayList.push({ ...displayAsset, amountYen });
         }
         const collator = new Intl.Collator('ja', { numeric: true });
-        assetDisplayList.sort((a, b) =>
-          collator.compare(a.content || '', b.content || '') ||
-          collator.compare(String(a._id), String(b._id))
-        );
+        assetDisplayList.sort(compareAssets);
         if (exportExcel) {
           const { buildAssetWorkbook } = require('../Utils/assetWorkbook');
           const workbook = buildAssetWorkbook({ assets: assetDisplayList, totalYen, totalByCf, latestInventory });

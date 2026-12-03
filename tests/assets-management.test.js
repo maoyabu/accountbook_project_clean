@@ -26,6 +26,7 @@ function setup({ stockPrice } = {}) {
     static find(filter) { state.queries.push(['assets', filter]); return query(state.assets); }
     static findOne(filter) { state.queries.push(['asset', filter]); return query(state.assets[0] || null); }
     static async findOneAndUpdate(filter, update) { state.queries.push(['update', filter, update]); return state.assets[0] || null; }
+    static async bulkWrite(operations) { state.queries.push(['bulk', operations]); }
     static async deleteOne(filter) { state.queries.push(['delete', filter]); return { deletedCount: 1 }; }
   }
   const Inventory = {
@@ -192,14 +193,12 @@ test('snapshot detail uses the overview name and tags while preserving valuation
     layout() {}, monthValue: '2026-09', inventory: { items, updatedAt, totalYen: 3000 }, items
   });
   const $ = cheerio.load(html);
-  const cells = $('tbody tr').first().children('td');
-  assert.equal(cells.length, 4);
-  assert.equal(cells.first().children().first().attr('class'), 'finance-notice-title notice-asset-name');
+  assert.equal($('.notice-history-row').length, 1);
   assert.equal($('.notice-asset-name').text(), '<普通預金>');
   assert.equal($('.notice-asset-tags .notice-chip').length, 2);
-  assert.equal(cells.eq(1).text(), '2');
-  assert.match(cells.eq(2).text(), /¥3,000.*単価 ¥1,500/);
-  assert.match(cells.eq(3).text(), /2026\/11\/1.*あおい/);
+  assert.match($('.finance-notice-amount').text(), /¥3,000[\s\S]*数量／金額 2[\s\S]*単価 ¥1,500/);
+  assert.match($('.notice-asset-dates').text(), /2026\/11\/1.*あおい/);
+
 });
 
 test('unified overview renders modals, dates, tags and escaped row data', () => {
@@ -212,7 +211,7 @@ test('unified overview renders modals, dates, tags and escaped row data', () => 
   const $ = cheerio.load(render([{ ...assetData, content, amountYen: 200000, secure_note: 'NEVER_RENDER_THIS_NOTE' }]));
   assert.equal($('a[href="/asset/export/excel"]').length, 1);
   assert.equal($('#newAssetBtn').length, 1); assert.equal($('#assetModal').length, 1); assert.equal($('#assetForm').length, 1);
-  assert.equal($('.asset-management-row button').length, 0); assert.equal($('#assetRowMenu [role="menuitem"]').length, 2);
+  assert.equal($('.asset-management-row .asset-drag-handle').length, 1); assert.equal($('#assetRowMenu [role="menuitem"]').length, 2);
   assert.equal($('.asset-management-row .notice-chip').length, 3);
   assert.equal($('.notice-asset-creator').text(), '登録者: 不明');
   assert.equal($('.finance-notice-content').children().first().hasClass('notice-asset-name'), true);
@@ -422,4 +421,36 @@ test('successful edits navigate to a fresh document even from the asset list URL
     assert.equal(rejected.statusCode, 400);
   }
   assert.equal(state.queries.length, 0);
+});
+
+
+test('category default order and saved order are shared by overview and history detail', async () => {
+  const { state, route } = setup();
+  const categories = ['負債', '無形資産', '実物資産', '金融資産'];
+  state.assets = categories.map((asset_cf, i) => currentAsset({ _id: String(i + 1).padStart(24, '0'), asset_cf, content: asset_cf }));
+  state.inventories = [{ inventoryMonth: new Date('2026-09-01'), items: state.assets.map(asset => ({ asset: asset._id, asset_cf: asset.asset_cf, content: asset.content })) }];
+  for (const url of ['/display', '/history/:id']) {
+    const res = response(); await route('get', url).at(-1)(request(), res);
+    assert.deepEqual(Array.from(res.locals.assets || res.locals.items, item => item.asset_cf), [...categories].reverse());
+  }
+  state.assets[0] = currentAsset({ ...state.assets[0], displayOrder: 0 });
+  for (const url of ['/display', '/history/:id']) {
+    const res = response(); await route('get', url).at(-1)(request(), res);
+    assert.equal((res.locals.assets || res.locals.items)[0].asset_cf, '負債');
+  }
+});
+
+test('order saves group scoped positions and rejects incomplete, duplicate and foreign IDs', async () => {
+  const { state, route } = setup(); state.assets = [currentAsset(), currentAsset({ _id: inventoryId })];
+  const handler = route('post', '/order').at(-1);
+  for (const ids of [[assetId], [assetId, assetId], [assetId, '507f1f77bcf86cd799439099'], ['invalid']]) {
+    const res = response(); await handler(request({ ids }), res);
+    assert(res.statusCode >= 400); assert(!state.queries.some(q => q[0] === 'bulk'));
+  }
+  const res = response(); await handler(request({ ids: [inventoryId, assetId] }), res);
+  assert.equal(res.body.ok, true);
+  const operations = state.queries.find(q => q[0] === 'bulk')[1];
+  assert.equal(operations[0].updateOne.filter.group, 'group-a');
+  assert.equal(operations[0].updateOne.filter._id, inventoryId);
+  assert.equal(operations[1].updateOne.update.$set.displayOrder, 1);
 });

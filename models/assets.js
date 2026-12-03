@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const mongoose = require('mongoose');
 
 const assetSchema = new mongoose.Schema({
+    displayOrder: { type: Number, min: 0 },
     asset_cf: {
         type: String,
         required: true

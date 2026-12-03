@@ -686,3 +686,9 @@
 .notice-asset-page .notice-asset-summary td:first-child { border-left: 4px solid var(--asset-summary-accent); }
 .notice-asset-page .notice-asset-summary td:last-child { font-weight: 700; }
 .notice-asset-page .asset-management-row .finance-notice-amount { text-align: right; justify-self: end; }
+
+.asset-drag-handle { border: 0; background: transparent; cursor: grab; touch-action: none; user-select: none; padding: 12px 8px; }
+.asset-drag-handle:active { cursor: grabbing; }
+.asset-drag-handle:focus-visible { outline: 2px solid #206a50; border-radius: 4px; }
+.asset-dragging { opacity: .65; background: #edf5ef; }
+.notice-history-row { cursor: default; }

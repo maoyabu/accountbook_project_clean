@@ -53,7 +53,8 @@
       <div class="d-flex flex-wrap gap-2"><a href="/asset/export/excel" class="btn btn-outline-secondary btn-sm">Excel出力</a>
       <button type="button" id="newAssetBtn" class="btn notice-add-button btn-sm">＋ 資産を新規登録</button></div>
     </div>
-    <div class="notice-asset-list" role="list" aria-label="現在の資産明細">
+    <p class="notice-asset-caption px-3 pt-2 mb-0" id="assetOrderStatus" role="status" aria-live="polite">右端のつまみを上下にドラッグして並び替えできます。</p>
+    <div id="sortableAssets" class="notice-asset-list" role="list" aria-label="現在の資産明細">
       <% assets.forEach(asset => {
         const assetPayload = { id: String(asset._id), createdBy: String(asset.createdBy?._id || asset.createdBy || asset.user?._id || asset.user || ''), asset_cf: asset.asset_cf, asset_item: asset.asset_item, code: asset.code || '', content: asset.content || '', amount: asset.amount, monetary_unit: asset.monetary_unit };
       %>
@@ -72,7 +73,7 @@
             <span>更新 <%= asset.update_date ? new Date(asset.update_date).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' }) : '-' %></span>
           </div>
           <div class="finance-notice-amount"><span class="notice-asset-caption d-block"><%= asset.isCurrentValuation ? '円換算金額（現在値）' : '円換算金額' %></span>¥<%= Number(asset.amountYen || 0).toLocaleString() %></div>
-          <span class="finance-notice-more" aria-hidden="true">⋮</span>
+          <button type="button" class="finance-notice-more asset-drag-handle" aria-label="<%= asset.content %>の並び順を変更（上下キーでも移動できます）" title="ドラッグして並び替え">⠿</button>
         </div>
       <% }) %>
       <% if (!assets.length) { %><p class="notice-empty">資産はまだ登録されていません。「資産を新規登録」から追加してください。</p><% } %>
@@ -187,3 +188,5 @@
 </script>
 
 <%- include('../partials/assetModal') %>
+
+<script src="/js/assetOrder.js"></script>
