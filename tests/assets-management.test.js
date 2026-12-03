@@ -344,14 +344,14 @@ test('Excel export uses the overview valuation and restricts data to the active 
   const sheet = workbook.getWorksheet('資産管理');
   assert.equal(sheet.getCell('E5').value, 350000);
   assert.equal(sheet.getCell('E7').value, 350000);
-  assert.equal(sheet.getCell('C15').value, '普通預金');
-  assert.equal(sheet.getCell('E16').value, 350000);
-  assert.equal(sheet.getCell('E15').alignment.horizontal, 'right');
-  assert.equal(sheet.getCell('E16').alignment.horizontal, 'right');
+  assert.equal(sheet.getCell('C18').value, '普通預金');
+  assert.equal(sheet.getCell('E19').value, 350000);
+  assert.equal(sheet.getCell('E18').alignment.horizontal, 'right');
+  assert.equal(sheet.getCell('E19').alignment.horizontal, 'right');
   sheet.eachRow(row => row.eachCell(cell => { assert.equal(cell.font.name, 'Meiryo'); assert.equal(cell.font.size, 14); }));
   for (let col = 1; col <= 6; col++) {
-    assert.equal(sheet.getRow(16).getCell(col).border.bottom.style, 'thin');
-    assert.equal(sheet.getRow(16).getCell(col).border.bottom.color.argb, 'FF000000');
+    assert.equal(sheet.getRow(19).getCell(col).border.bottom.style, 'thin');
+    assert.equal(sheet.getRow(19).getCell(col).border.bottom.color.argb, 'FF000000');
   }
   assert.equal(sheet.pageSetup.paperSize, 9);
   assert.equal(sheet.pageSetup.orientation, 'portrait');
@@ -377,8 +377,8 @@ test('Excel export supports empty assets and negative totals', async () => {
     const buffer = await workbook.xlsx.writeBuffer();
     const copy = new (require('exceljs').Workbook)(); await copy.xlsx.load(buffer);
     assert.equal(copy.worksheets[0].getCell('E5').value, totalYen);
-    assert.equal(copy.worksheets[0].getCell('E10').value, totalYen);
-    assert.match(copy.worksheets[0].getCell('A15').value, /まだ登録/);
+    assert.equal(copy.worksheets[0].getCell('E13').value, totalYen);
+    assert.match(copy.worksheets[0].getCell('A18').value, /まだ登録/);
   }
 });
 
@@ -399,7 +399,7 @@ test('edits after inventory appear in overview and Excel, while a later inventor
     const exported = response(); exported.setHeader = () => {};
     await route('get', '/export/excel').at(-1)(request(), exported);
     const workbook = new (require('exceljs').Workbook)(); await workbook.xlsx.load(exported.body);
-    assert.equal(workbook.worksheets[0].getCell('E16').value, expected);
+    assert.equal(workbook.worksheets[0].getCell('E19').value, expected);
     state.inventories[0].updatedAt = new Date('2026-12-01');
     const later = response(); await route('get', '/display').at(-1)(request(), later);
     assert.equal(later.locals.assets[0].amount, 10);
@@ -465,4 +465,28 @@ test('order saves group scoped positions and rejects incomplete, duplicate and f
   assert.equal(operations[0].updateOne.filter.group, 'group-a');
   assert.equal(operations[0].updateOne.filter._id, inventoryId);
   assert.equal(operations[1].updateOne.update.$set.displayOrder, 1);
+});
+
+
+test('Excel financial breakdown matches displayed yen values and keeps the list below all subtotals', async () => {
+  const { buildAssetWorkbook } = require('../Utils/assetWorkbook');
+  const assets = [
+    { ...assetData, amountYen: 100 }, { ...assetData, amountYen: 250 },
+    { ...assetData, asset_item: '定期預金', amountYen: 1000 },
+    { ...assetData, asset_item: '株式', amountYen: 500 },
+    { ...assetData, asset_item: '為替', amountYen: 150 },
+    { ...assetData, asset_cf: '負債', amountYen: -200 }
+  ];
+  const workbook = buildAssetWorkbook({ assets, totalYen: 1800, totalByCf: { 金融資産: 2000, 負債: -200 } });
+  const copy = new (require('exceljs').Workbook)();
+  await copy.xlsx.load(await workbook.xlsx.writeBuffer());
+  const sheet = copy.worksheets[0];
+  assert.deepEqual([8, 9, 10, 11].map(row => [sheet.getCell(`A${row}`).value, sheet.getCell(`E${row}`).value]),
+    [['普通預金 小計', 350], ['定期預金 小計', 1000], ['株式 小計', 500], ['為替 小計', 150]]);
+  assert.equal(sheet.getCell('E7').value, 2000);
+  assert.equal(sheet.getCell('A17').value, '資産一覧');
+  assert.equal(sheet.getCell('C19').value, '普通預金');
+  assert.equal(sheet.getCell('E20').value, 100);
+  assert.equal(sheet.getCell('A8').alignment.indent, 1);
+  sheet.eachRow(row => row.eachCell(cell => { assert.equal(cell.font.name, 'Meiryo'); assert.equal(cell.font.size, 14); }));
 });

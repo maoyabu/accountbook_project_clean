@@ -36,19 +36,32 @@ function buildAssetWorkbook({ assets, totalYen, totalByCf, latestInventory }) {
   sheet.getCell('E5').alignment = { horizontal: 'right', vertical: 'middle' };
   sheet.getRow(5).height = 32;
   for (let col = 1; col <= 6; col++) sheet.getRow(5).getCell(col).fill = fill(totalYen < 0 ? 'FAF0EB' : 'EDF4E7');
-  categories.forEach(([name, background], index) => {
-    const row = index + 7;
+  const financialSubtotals = new Map([['普通預金', 0], ['定期預金', 0], ['株式', 0]]);
+  assets.filter(asset => asset.asset_cf === '金融資産').forEach(asset => {
+    const label = asset.asset_item === '預貯金' ? '普通預金' : asset.asset_item;
+    financialSubtotals.set(label, (financialSubtotals.get(label) || 0) + Number(asset.amountYen || 0));
+  });
+  let summaryRow = 7;
+  function summary(name, amount, background, detail = false) {
+    const row = summaryRow++;
     merged(`A${row}:D${row}`, name);
-    merged(`E${row}:F${row}`, Number(totalByCf[name] || 0));
+    merged(`E${row}:F${row}`, Number(amount || 0));
     sheet.getRow(row).height = 28;
     for (let col = 1; col <= 6; col++) sheet.getRow(row).getCell(col).fill = fill(background);
+    sheet.getCell(`A${row}`).alignment = { vertical: 'middle', indent: detail ? 1 : 0 };
     sheet.getCell(`E${row}`).numFmt = yenFormat;
     sheet.getCell(`E${row}`).alignment = { horizontal: 'right', vertical: 'middle' };
+  }
+  categories.forEach(([name, background]) => {
+    summary(name, totalByCf[name], background);
+    if (name === '金融資産') financialSubtotals.forEach((amount, label) => summary(`${label} 小計`, amount, 'F5F8F6', true));
   });
-  merged('A13:F13', '資産一覧');
-  sheet.getRow(13).height = 28;
+  const listHeadingRow = summaryRow + 2;
+  const listStartRow = listHeadingRow + 2;
+  merged(`A${listHeadingRow}:F${listHeadingRow}`, '資産一覧');
+  sheet.getRow(listHeadingRow).height = 28;
   assets.forEach((asset, index) => {
-    const row = 15 + index * 3;
+    const row = listStartRow + index * 3;
     sheet.getCell(`A${row}`).value = asset.asset_cf;
     sheet.getCell(`B${row}`).value = asset.asset_item;
     merged(`C${row}:D${row}`, `${asset.content || ''}${asset.code ? `  ${asset.code}` : ''}`);
@@ -77,13 +90,13 @@ function buildAssetWorkbook({ assets, totalYen, totalByCf, latestInventory }) {
       cell.border = { ...cell.border, bottom: { style: 'thin', color: { argb: 'FF000000' } } };
     }
   });
-  if (!assets.length) merged('A15:F15', '資産はまだ登録されていません。');
+  if (!assets.length) merged(`A${listStartRow}:F${listStartRow}`, '資産はまだ登録されていません。');
   sheet.eachRow(row => row.eachCell(cell => {
     const caption = cell.address === 'A3' || /^登録 /.test(String(cell.value)) || /^円換算金額/.test(String(cell.value));
     cell.font = { name: 'Meiryo', size: 14, color: { argb: caption ? 'FF718075' : 'FF202E29' }, bold: !caption };
     cell.alignment = { vertical: 'middle', wrapText: true, ...cell.alignment };
   }));
-  for (const address of ['A2', 'A5', 'E5', 'A13']) sheet.getCell(address).font = { name: 'Meiryo', size: 14, bold: true, color: { argb: 'FF365A40' } };
+  for (const address of ['A2', 'A5', 'E5', `A${listHeadingRow}`]) sheet.getCell(address).font = { name: 'Meiryo', size: 14, bold: true, color: { argb: 'FF365A40' } };
   sheet.pageSetup.printArea = `A1:F${sheet.rowCount}`;
   return workbook;
 }
