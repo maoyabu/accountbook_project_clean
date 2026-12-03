@@ -4,23 +4,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const status = document.getElementById('assetOrderStatus');
   let saving = false;
   const rows = () => [...list.querySelectorAll('.asset-management-row')];
-  function refreshHeadings() {
-    list.querySelectorAll('.asset-subcategory-heading').forEach(heading => heading.remove());
-    let previous = '';
-    rows().forEach(row => {
-      const label = row.dataset.assetCf === '金融資産' ? row.dataset.subcategory : '';
-      if (label && label !== previous) {
-        const heading = document.createElement('div');
-        heading.className = 'asset-subcategory-heading';
-        heading.textContent = label;
-        list.insertBefore(heading, row);
-      }
-      previous = label;
-    });
-  }
   async function save(before) {
     if (before.every((row, i) => rows()[i] === row)) return;
-    refreshHeadings();
     saving = true;
     status.textContent = '並び順を保存中…';
     try {
@@ -33,8 +18,7 @@ document.addEventListener('DOMContentLoaded', () => {
       status.textContent = '並び順を保存しました。';
     } catch (err) {
       before.forEach(row => list.appendChild(row));
-      refreshHeadings();
-      status.textContent = err.message;
+        status.textContent = err.message;
     } finally { saving = false; }
   }
   rows().forEach(row => {
@@ -70,7 +54,7 @@ document.addEventListener('DOMContentLoaded', () => {
       drag = null;
       row.classList.remove('asset-dragging');
       if (list.hasPointerCapture(pointerId)) list.releasePointerCapture(pointerId);
-      if (cancelled) { before.forEach(item => list.appendChild(item)); refreshHeadings(); }
+      if (cancelled) { before.forEach(item => list.appendChild(item)); }
       else save(before);
     }
     list.addEventListener('pointerup', event => { if (drag?.pointerId === event.pointerId) finish(false); });

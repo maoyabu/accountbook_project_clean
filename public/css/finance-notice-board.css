@@ -694,4 +694,6 @@
 .notice-history-row { cursor: default; }
 
 .notice-asset-page .asset-drag-handle { width: 36px; min-height: 44px; padding: 8px 0; justify-self: end; position: relative; z-index: 1; }
-.asset-subcategory-heading { padding: 8px 18px; background: #edf4ef; color: #426456; font-size: .85rem; font-weight: 650; border-bottom: 1px solid #d9e3dd; }
+
+.notice-asset-summary .asset-summary-financial-detail td { background: #f5f8f6; font-size: .85rem; color: #536d5b; padding-top: 7px; padding-bottom: 7px; }
+.notice-asset-summary .asset-summary-financial-detail td:first-child { padding-left: 30px; }

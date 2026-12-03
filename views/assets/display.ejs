@@ -31,6 +31,19 @@
           <td>金融資産</td>
           <td class="text-end">¥<%= totalByCf['金融資産'].toLocaleString() %></td>
         </tr>
+        <%
+          const financialSubtotals = new Map([['普通預金', 0], ['定期預金', 0], ['株式', 0]]);
+          assets.filter(asset => asset.asset_cf === '金融資産').forEach(asset => {
+            const label = asset.asset_item === '預貯金' ? '普通預金' : asset.asset_item;
+            financialSubtotals.set(label, (financialSubtotals.get(label) || 0) + Number(asset.amountYen || 0));
+          });
+          financialSubtotals.forEach((subtotal, label) => {
+        %>
+        <tr class="asset-summary-financial-detail">
+          <td><%= label %> 小計</td>
+          <td class="text-end">¥<%= subtotal.toLocaleString() %></td>
+        </tr>
+        <% }); %>
         <tr class="asset-summary-physical">
           <td>実物資産</td>
           <td class="text-end">¥<%= totalByCf['実物資産'].toLocaleString() %></td>
@@ -55,13 +68,10 @@
     </div>
     <p class="notice-asset-caption px-3 pt-2 mb-0" id="assetOrderStatus" role="status" aria-live="polite">右端のつまみを上下にドラッグして並び替えできます。</p>
     <div id="sortableAssets" class="notice-asset-list" role="list" aria-label="現在の資産明細">
-      <% let previousSubcategory = ''; assets.forEach(asset => {
-        const subcategory = asset.asset_cf === '金融資産' ? (asset.asset_item === '預貯金' ? '普通預金' : asset.asset_item) : '';
+      <% assets.forEach(asset => {
         const assetPayload = { id: String(asset._id), createdBy: String(asset.createdBy?._id || asset.createdBy || asset.user?._id || asset.user || ''), asset_cf: asset.asset_cf, asset_item: asset.asset_item, code: asset.code || '', content: asset.content || '', amount: asset.amount, monetary_unit: asset.monetary_unit };
       %>
-        <% if (subcategory && subcategory !== previousSubcategory) { %><div class="asset-subcategory-heading"><%= subcategory %></div><% } %>
-        <% previousSubcategory = subcategory; %>
-        <div class="finance-notice-row asset-management-row" role="listitem" data-subcategory="<%= subcategory %>" data-id="<%= asset._id %>" data-asset="<%= JSON.stringify(assetPayload) %>" data-asset-cf="<%= asset.asset_cf %>" tabindex="0" aria-haspopup="menu" aria-label="右クリックまたは長押しで編集・削除">
+        <div class="finance-notice-row asset-management-row" role="listitem" data-id="<%= asset._id %>" data-asset="<%= JSON.stringify(assetPayload) %>" data-asset-cf="<%= asset.asset_cf %>" tabindex="0" aria-haspopup="menu" aria-label="右クリックまたは長押しで編集・削除">
           <div class="finance-notice-content">
             <strong class="finance-notice-title notice-asset-name"><%= asset.content %></strong>
             <div class="notice-asset-tags">

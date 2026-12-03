@@ -229,7 +229,17 @@ test('unified overview renders modals, dates, tags and escaped row data', () => 
   assert($('.notice-asset-dates').text().includes('登録')); assert($('.notice-asset-dates').text().includes('更新'));
   assert.equal($('a[href="/asset/inventory"]').length, 1); assert.equal($('a[href="/asset/history"]').length, 1);
   const classified = cheerio.load(render(['定期預金', '預貯金', '株式'].map(asset_item => ({ ...assetData, asset_item }))));
-  assert.deepEqual(classified('.asset-subcategory-heading').map((i, el) => classified(el).text()).get(), ['定期預金', '普通預金', '株式']);
+  assert.equal(classified('#assetList .asset-subcategory-heading').length, 0);
+  assert.deepEqual(classified('.asset-summary-financial-detail td:first-child').map((i, el) => classified(el).text()).get(), ['普通預金 小計', '定期預金 小計', '株式 小計']);
+  const subtotals = cheerio.load(render([
+    { ...assetData, asset_item: '預貯金', amountYen: 100 },
+    { ...assetData, asset_item: '預貯金', amountYen: 250 },
+    { ...assetData, asset_item: '定期預金', amountYen: 1000 },
+    { ...assetData, asset_item: '株式', amountYen: 500 },
+    { ...assetData, asset_item: '為替', amountYen: 150 },
+    { ...assetData, asset_cf: '実物資産', amountYen: 9999 }
+  ]));
+  assert.deepEqual(subtotals('.asset-summary-financial-detail td.text-end').map((i, el) => subtotals(el).text()).get(), ['¥350', '¥1,000', '¥500', '¥150']);
   const empty = cheerio.load(render([])); assert.equal(empty('#newAssetBtn').length, 1); assert.equal(empty('.notice-empty').length, 1);
 });
 
