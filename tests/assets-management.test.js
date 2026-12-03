@@ -191,7 +191,7 @@ test('snapshot detail uses the overview name and tags while preserving valuation
     amountYen: 3000, unitPrice: 1500, updatedAt, updatedBy: { displayname: 'あおい' } }];
   const html = ejs.render(fs.readFileSync(path.join(root, 'views/assets/historyDetail.ejs'), 'utf8'), {
     layout() {}, monthValue: '2026-09', inventory: { items, updatedAt, totalYen: 3000 }, items
-  });
+  }, { filename: path.join(root, 'views/assets/historyDetail.ejs') });
   const $ = cheerio.load(html);
   assert.equal($('.notice-history-row').length, 1);
   assert.equal($('.notice-asset-name').text(), '<普通預金>');

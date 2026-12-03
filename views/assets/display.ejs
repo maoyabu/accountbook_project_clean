@@ -2,6 +2,8 @@
 <link rel="stylesheet" href="/css/finance-notice-board.css">
 
 <div class="container mt-0 finance-notice-board notice-asset-page">
+  <%- include('../partials/assetBreadcrumb', { assetBreadcrumbLabel: '資産状況', assetBreadcrumbHistory: false }) %>
+
   <% if (inventoryCallout) { %>
     <div class="alert alert-warning d-flex flex-column flex-lg-row justify-content-between align-items-lg-center">
       <div class="fw-bold mb-2 mb-lg-0">

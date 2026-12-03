@@ -697,3 +697,8 @@
 
 .notice-asset-summary .asset-summary-financial-detail td { background: #f5f8f6; font-size: .85rem; color: #536d5b; padding-top: 7px; padding-bottom: 7px; }
 .notice-asset-summary .asset-summary-financial-detail td:first-child { padding-left: 30px; }
+
+.asset-breadcrumb { padding-top: 8px; }
+.asset-breadcrumb a { color: #426456; text-decoration: none; }
+.asset-breadcrumb a:hover { text-decoration: underline; }
+.asset-breadcrumb .breadcrumb { flex-wrap: wrap; }

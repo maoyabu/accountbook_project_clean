@@ -1,0 +1,11 @@
+<nav aria-label="パンくず" class="asset-breadcrumb small mb-3">
+  <ol class="breadcrumb mb-0">
+    <li class="breadcrumb-item"><a href="/asset/display">資産管理トップ</a></li>
+    <% if (typeof assetBreadcrumbHistory !== 'undefined' && assetBreadcrumbHistory) { %>
+      <li class="breadcrumb-item"><a href="/asset/history">棚卸履歴</a></li>
+    <% } %>
+    <% if (assetBreadcrumbLabel) { %>
+      <li class="breadcrumb-item active" aria-current="page"><%= assetBreadcrumbLabel %></li>
+    <% } %>
+  </ol>
+</nav>

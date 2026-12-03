@@ -1,12 +1,11 @@
 <% layout('layouts/boilerplate') %>
 <link rel="stylesheet" href="/css/finance-notice-board.css">
 <div class="finance-notice-board notice-asset-page">
+  <%- include('../partials/assetBreadcrumb', { assetBreadcrumbLabel: '資産推移グラフ', assetBreadcrumbHistory: false }) %>
+
 
 <div class="mt-3 mb-2 d-flex justify-content-between align-items-center">
   <div>
-    <div class="small text-muted">
-      <a href="/asset/display" class="text-decoration-none">資産管理トップ</a> ＞ 資産推移グラフ
-    </div>
     <h5 class="mb-0">資産推移グラフ</h5>
   </div>
   <a href="/asset/history" class="btn btn-outline-secondary btn-sm">棚卸履歴へ戻る</a>
