@@ -692,3 +692,6 @@
 .asset-drag-handle:focus-visible { outline: 2px solid #206a50; border-radius: 4px; }
 .asset-dragging { opacity: .65; background: #edf5ef; }
 .notice-history-row { cursor: default; }
+
+.notice-asset-page .asset-drag-handle { width: 36px; min-height: 44px; padding: 8px 0; justify-self: end; position: relative; z-index: 1; }
+.asset-subcategory-heading { padding: 8px 18px; background: #edf4ef; color: #426456; font-size: .85rem; font-weight: 650; border-bottom: 1px solid #d9e3dd; }

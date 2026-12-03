@@ -23,6 +23,7 @@ function compareAssets(a, b) {
   const order = value => Number.isFinite(value.displayOrder) ? value.displayOrder : Infinity;
   const category = value => { const i = asset_cfs.indexOf(value.asset_cf); return i > 0 ? i : asset_cfs.length; };
   return order(a) - order(b) || category(a) - category(b) ||
+    (a.asset_cf === '金融資産' && b.asset_cf === '金融資産' ? assetCollator.compare(a.asset_item || '', b.asset_item || '') : 0) ||
     assetCollator.compare(a.content || '', b.content || '') ||
     assetCollator.compare(String(a.asset || a._id || ''), String(b.asset || b._id || ''));
 }

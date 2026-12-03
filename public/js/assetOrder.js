@@ -4,8 +4,23 @@ document.addEventListener('DOMContentLoaded', () => {
   const status = document.getElementById('assetOrderStatus');
   let saving = false;
   const rows = () => [...list.querySelectorAll('.asset-management-row')];
+  function refreshHeadings() {
+    list.querySelectorAll('.asset-subcategory-heading').forEach(heading => heading.remove());
+    let previous = '';
+    rows().forEach(row => {
+      const label = row.dataset.assetCf === '金融資産' ? row.dataset.subcategory : '';
+      if (label && label !== previous) {
+        const heading = document.createElement('div');
+        heading.className = 'asset-subcategory-heading';
+        heading.textContent = label;
+        list.insertBefore(heading, row);
+      }
+      previous = label;
+    });
+  }
   async function save(before) {
     if (before.every((row, i) => rows()[i] === row)) return;
+    refreshHeadings();
     saving = true;
     status.textContent = '並び順を保存中…';
     try {
@@ -18,6 +33,7 @@ document.addEventListener('DOMContentLoaded', () => {
       status.textContent = '並び順を保存しました。';
     } catch (err) {
       before.forEach(row => list.appendChild(row));
+      refreshHeadings();
       status.textContent = err.message;
     } finally { saving = false; }
   }
@@ -29,12 +45,13 @@ document.addEventListener('DOMContentLoaded', () => {
       if (saving || event.button !== 0) return;
       event.preventDefault();
       handle.focus();
-      handle.setPointerCapture(event.pointerId);
+      // Capture on the stationary list: moving the handle in the DOM loses its pointer capture.
+      list.setPointerCapture(event.pointerId);
       drag = { before: rows(), pointerId: event.pointerId };
       row.classList.add('asset-dragging');
     });
-    handle.addEventListener('pointermove', event => {
-      if (!drag) return;
+    list.addEventListener('pointermove', event => {
+      if (!drag || event.pointerId !== drag.pointerId) return;
       event.preventDefault();
       const other = rows().find(item => {
         const rect = item.getBoundingClientRect();
@@ -49,15 +66,16 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     function finish(cancelled) {
       if (!drag) return;
-      const { before } = drag;
+      const { before, pointerId } = drag;
       drag = null;
       row.classList.remove('asset-dragging');
-      if (cancelled) before.forEach(item => list.appendChild(item));
+      if (list.hasPointerCapture(pointerId)) list.releasePointerCapture(pointerId);
+      if (cancelled) { before.forEach(item => list.appendChild(item)); refreshHeadings(); }
       else save(before);
     }
-    handle.addEventListener('pointerup', () => finish(false));
-    handle.addEventListener('pointercancel', () => finish(true));
-    handle.addEventListener('lostpointercapture', () => finish(true));
+    list.addEventListener('pointerup', event => { if (drag?.pointerId === event.pointerId) finish(false); });
+    list.addEventListener('pointercancel', event => { if (drag?.pointerId === event.pointerId) finish(true); });
+    list.addEventListener('lostpointercapture', event => { if (drag?.pointerId === event.pointerId) finish(true); });
     handle.addEventListener('contextmenu', event => { event.preventDefault(); event.stopPropagation(); });
     handle.addEventListener('keydown', event => {
       if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;

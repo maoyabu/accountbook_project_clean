@@ -24,11 +24,12 @@ function buildAssetWorkbook({ assets, totalYen, totalByCf, latestInventory }) {
     sheet.getCell(range.split(':')[0]).value = value;
   }
   merged('A2:F2', '資産状況');
-  sheet.getRow(2).height = 28;
+  sheet.getRow(2).height = 30;
   const month = latestInventory?.inventoryMonth && new Date(latestInventory.inventoryMonth);
   merged('A3:F3', month
     ? `${month.getFullYear()}年${String(month.getMonth() + 1).padStart(2, '0')}月の棚卸しを反映（株式・為替は出力時点の評価額）`
     : '現在の登録内容');
+  sheet.getRow(3).height = 44;
   merged('A5:D5', '資産合計');
   merged('E5:F5', Number(totalYen || 0));
   sheet.getCell('E5').numFmt = yenFormat;
@@ -58,14 +59,14 @@ function buildAssetWorkbook({ assets, totalYen, totalByCf, latestInventory }) {
     merged(`A${row + 1}:D${row + 1}`, `登録 ${date(asset.entry_date)}  ・  更新 ${date(asset.update_date)}`);
     for (const r of [row, row + 1]) {
       sheet.getCell(`E${r}`).alignment = { horizontal: 'right', vertical: 'middle' };
-      sheet.getRow(r).height = 26;
+      sheet.getRow(r).height = r === row + 1 ? 44 : 30;
     }
     // ExcelJSには自動行高がないため、全角文字を考慮して折り返し分の高さを確保する。
     const textWidth = value => Array.from(String(value || '')).reduce((sum, char) => sum + (char.charCodeAt(0) > 255 ? 2 : 1), 0);
-    sheet.getRow(row).height = Math.max(26, 18 * Math.max(
-      Math.ceil(textWidth(asset.asset_cf) / 16),
-      Math.ceil(textWidth(asset.asset_item) / 18),
-      Math.ceil(textWidth(sheet.getCell(`C${row}`).value) / 58)
+    sheet.getRow(row).height = Math.max(30, 22 * Math.max(
+      Math.ceil(textWidth(asset.asset_cf) / 12),
+      Math.ceil(textWidth(asset.asset_item) / 13),
+      Math.ceil(textWidth(sheet.getCell(`C${row}`).value) / 44)
     ));
     const category = categories.find(([name]) => name === asset.asset_cf);
     sheet.getCell(`A${row}`).fill = fill(category?.[1] || 'F6F9F6');
@@ -79,7 +80,7 @@ function buildAssetWorkbook({ assets, totalYen, totalByCf, latestInventory }) {
   if (!assets.length) merged('A15:F15', '資産はまだ登録されていません。');
   sheet.eachRow(row => row.eachCell(cell => {
     const caption = cell.address === 'A3' || /^登録 /.test(String(cell.value)) || /^円換算金額/.test(String(cell.value));
-    cell.font = { name: 'Meiryo', size: caption ? 10 : 11, color: { argb: caption ? 'FF718075' : 'FF202E29' }, bold: !caption };
+    cell.font = { name: 'Meiryo', size: 14, color: { argb: caption ? 'FF718075' : 'FF202E29' }, bold: !caption };
     cell.alignment = { vertical: 'middle', wrapText: true, ...cell.alignment };
   }));
   for (const address of ['A2', 'A5', 'E5', 'A13']) sheet.getCell(address).font = { name: 'Meiryo', size: 14, bold: true, color: { argb: 'FF365A40' } };

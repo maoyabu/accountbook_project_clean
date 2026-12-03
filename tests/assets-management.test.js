@@ -228,6 +228,8 @@ test('unified overview renders modals, dates, tags and escaped row data', () => 
   assert.equal($('.asset-management-row script').length, 0); assert(!$.html().includes('NEVER_RENDER_THIS_NOTE'));
   assert($('.notice-asset-dates').text().includes('登録')); assert($('.notice-asset-dates').text().includes('更新'));
   assert.equal($('a[href="/asset/inventory"]').length, 1); assert.equal($('a[href="/asset/history"]').length, 1);
+  const classified = cheerio.load(render(['定期預金', '預貯金', '株式'].map(asset_item => ({ ...assetData, asset_item }))));
+  assert.deepEqual(classified('.asset-subcategory-heading').map((i, el) => classified(el).text()).get(), ['定期預金', '普通預金', '株式']);
   const empty = cheerio.load(render([])); assert.equal(empty('#newAssetBtn').length, 1); assert.equal(empty('.notice-empty').length, 1);
 });
 
@@ -336,7 +338,7 @@ test('Excel export uses the overview valuation and restricts data to the active 
   assert.equal(sheet.getCell('E16').value, 350000);
   assert.equal(sheet.getCell('E15').alignment.horizontal, 'right');
   assert.equal(sheet.getCell('E16').alignment.horizontal, 'right');
-  sheet.eachRow(row => row.eachCell(cell => assert.equal(cell.font.name, 'Meiryo')));
+  sheet.eachRow(row => row.eachCell(cell => { assert.equal(cell.font.name, 'Meiryo'); assert.equal(cell.font.size, 14); }));
   for (let col = 1; col <= 6; col++) {
     assert.equal(sheet.getRow(16).getCell(col).border.bottom.style, 'thin');
     assert.equal(sheet.getRow(16).getCell(col).border.bottom.color.argb, 'FF000000');
