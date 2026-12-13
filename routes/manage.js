@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
-const cron = require('node-cron');
+const { scheduleCron } = require('../Utils/cronSchedule');
+const mongoose = require('mongoose');
 const FinanceUser = require('../models/users');
 const fs = require('fs');
 const Finance = require('../models/finance');
@@ -59,11 +60,15 @@ async function sendInactivityReminders() {
   }
 }
 //メールを送るのは毎日朝8時
-cron.schedule('0 8 * * *', () => {
+scheduleCron('0 8 * * *', () => {
   console.log('⏰ 毎日の未入力チェックを開始');
-  sendInactivityReminders();
+  if (mongoose.connection.readyState !== 1) return;
+  return sendInactivityReminders().catch(error => {
+    console.error('未入力リマインダー cron error:', error);
+  });
 }, {
-  timezone: 'Asia/Tokyo'
+  timezone: 'Asia/Tokyo',
+  noOverlap: true
 });
 
 
@@ -97,14 +102,17 @@ const sendReminders = async () => {
 
 //cronを使って定期作業のスケジューリング
   // 「まとめて入力」　毎月1日 AM9:00 に実行
-  cron.schedule('0 9 1 * *', () => {
-    sendReminders();
+  scheduleCron('0 9 1 * *', () => {
+    if (mongoose.connection.readyState !== 1) return;
+    return sendReminders();
   }, {
-    timezone: 'Asia/Tokyo'
+    timezone: 'Asia/Tokyo',
+    noOverlap: true
   });
 
 // まとめて入力 催促メール（毎日8時、前月分の未完了をチェック）
-cron.schedule('0 * * * *', async () => {
+scheduleCron('0 * * * *', async () => {
+  if (mongoose.connection.readyState !== 1) return;
   try {
     const today = new Date();
     const prevMonthDate = new Date(today.getFullYear(), today.getMonth() - 1, 1);
@@ -121,7 +129,7 @@ cron.schedule('0 * * * *', async () => {
         const setting = await MatometeSetting.findOne({ group: group._id });
         const reminderDays = Number.isInteger(setting?.reminderDays) ? setting.reminderDays : 7;
         const reminderHour = Number.isInteger(setting?.reminderHour) ? setting.reminderHour : 8;
-        if (today.getHours() !== reminderHour) continue;
+        if (Math.floor(today.getMinutes() / 10) !== reminderHour) continue;
         if (today.getDate() < reminderDays + 1) continue;
 
         const entryCount = await RegularEntry.countDocuments({
@@ -163,7 +171,8 @@ cron.schedule('0 * * * *', async () => {
     console.error('❌ まとめて入力催促メール送信エラー:', err);
   }
 }, {
-  timezone: 'Asia/Tokyo'
+  timezone: 'Asia/Tokyo',
+  noOverlap: true
 });
 
 const enableDriveBackup = process.env.ENABLE_DRIVE_BACKUP === 'true';
@@ -230,9 +239,9 @@ async function backupToDrive() {
 }
 
 if (enableDriveBackup) {
-  cron.schedule('0 9 * * 1', () => {
+  scheduleCron('0 9 * * 1', () => {
       console.log('⏰ 毎週のバックアップ実行');
-      backupToDrive();
+      return backupToDrive();
     });
 }
 

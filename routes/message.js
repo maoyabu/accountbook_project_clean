@@ -10,7 +10,7 @@ const MessageAccessToken = require('../models/messageAccessToken');
 const MessageAliveToken = require('../models/messageAliveToken');
 const bcrypt = require('bcrypt');
 const crypto = require('crypto');
-const cron = require('node-cron');
+const { scheduleCron } = require('../Utils/cronSchedule');
 const { sendMail } = require('../Utils/mailer');
 
 const messageCategories = [
@@ -514,7 +514,8 @@ router.post('/:id/delete', isLoggedIn, async (req, res) => {
 });
 
 // Alive確認と通知ワークフロー（毎朝8時）
-cron.schedule('0 8 * * *', async () => {
+scheduleCron('0 8 * * *', async () => {
+  if (mongoose.connection.readyState !== 1) return;
   try {
     const settings = await MessageSetting.find({ service_enabled: true }).populate('user');
     const baseUrl = buildBaseUrl();
@@ -666,11 +667,13 @@ cron.schedule('0 8 * * *', async () => {
     console.error('Message Alive cron error:', error);
   }
 }, {
-  timezone: 'Asia/Tokyo'
+  timezone: 'Asia/Tokyo',
+  noOverlap: true
 });
 
 // Alive確認メール送信（毎朝10時）
-cron.schedule('0 10 * * *', async () => {
+scheduleCron('0 10 * * *', async () => {
+  if (mongoose.connection.readyState !== 1) return;
   try {
     const settings = await MessageSetting.find({ service_enabled: true }).populate('user');
     const baseUrl = buildBaseUrl();
@@ -730,7 +733,8 @@ cron.schedule('0 10 * * *', async () => {
     console.error('Alive確認cronエラー:', error);
   }
 }, {
-  timezone: 'Asia/Tokyo'
+  timezone: 'Asia/Tokyo',
+  noOverlap: true
 });
 
 module.exports = router;

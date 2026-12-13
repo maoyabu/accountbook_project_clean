@@ -18,7 +18,7 @@ const PersonalItem = require('../models/finance_items_personal');
 const PaymentItem = require('../models/paymentItems');
 const { correctOcrText } = require('../Utils/gptCorrection');
 const { convertHeicToJpeg } = require('../Utils/imageUtils');
-const cron = require('node-cron');
+const { scheduleCron } = require('../Utils/cronSchedule');
 const Group = require('../models/groups');
 const FinanceBudgetNotice = require('../models/finance_budget_notice');
 const { sendMail } = require('../Utils/mailer');
@@ -1160,7 +1160,8 @@ router.delete('/:id', isLoggedIn, catchAsync(async (req, res) => {
 //その他のルート
 
 // 予算到達率メール通知（毎時、当月実績で判定）
-cron.schedule('0 * * * *', async () => {
+scheduleCron('0 * * * *', async () => {
+  if (mongoose.connection.readyState !== 1) return;
   try {
     const today = new Date();
     const monthStart = new Date(today.getFullYear(), today.getMonth(), 1, 0, 0, 0, 0);
@@ -1194,7 +1195,7 @@ cron.schedule('0 * * * *', async () => {
         if (!isGroupServiceEnabled(user, groupId, 'finance')) continue;
         const noticeSetting = await FinanceBudgetNoticeSetting.findOne({ group: groupId });
         const noticeHour = Number.isInteger(noticeSetting?.noticeHour) ? noticeSetting.noticeHour : 8;
-        if (today.getHours() !== noticeHour) continue;
+        if (Math.floor(today.getMinutes() / 10) !== noticeHour) continue;
 
         // 年度予算設定のアラート（年度開始月の1ヶ月前の1日）
         const fiscalStartMonth = normalizeFiscalStartMonth(group?.financeFiscalStartMonth);
@@ -1365,18 +1366,23 @@ cron.schedule('0 * * * *', async () => {
     console.error('Budget notice cron error:', error);
   }
 }, {
-  timezone: 'Asia/Tokyo'
+  timezone: 'Asia/Tokyo',
+  noOverlap: true
 });
 
 // 前日の家計簿入力サマリー（設定時刻内の再試行と重複送信防止のため10分ごとに確認）
-cron.schedule('*/10 * * * *', async () => {
+scheduleCron('*/10 * * * *', async () => {
+  // MongoDB unavailable during local/test startup should not leave a job
+  // waiting through the driver's long server selection timeout every 10 min.
+  if (mongoose.connection.readyState !== 1) return;
   try {
     await sendFinanceDailySummaries();
   } catch (error) {
     console.error('Finance daily summary cron error:', error);
   }
 }, {
-  timezone: 'Asia/Tokyo'
+  timezone: 'Asia/Tokyo',
+  noOverlap: true
 });
 
 

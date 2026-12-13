@@ -6,6 +6,7 @@
 
 const express = require('express');
 const multer = require('multer');
+const mongoose = require('mongoose');
 const router = express.Router();
 const { getStorage, cloudinary } = require('../cloudinary');
 const { isLoggedIn, logAction } = require('../middleware');
@@ -130,7 +131,7 @@ const SharedAccess = require('../models/shared_access');
 // --- カレンダー画面表示（月表示・日別エントリ表示・イベント取得） ---
 const dayjs = require('dayjs');
 //リマインドメール送信
-const cron = require('node-cron');
+const { scheduleCron } = require('../Utils/cronSchedule');
 const { sendMail } = require('../Utils/mailer');
 
 //マイリスト項目定義
@@ -1198,57 +1199,64 @@ router.get('/diary-keywords', isLoggedIn, async (req, res) => {
 });
 
 //リマインドメールの送信　毎朝8時
-cron.schedule('0 8 * * *', async () => {
-  const users = await FinanceUser.find({});
-  const baseUrl = process.env.NODE_ENV === 'production'
-    ? process.env.BASE_URL
-    : 'http://localhost:3000';
+scheduleCron('0 8 * * *', async () => {
+  if (mongoose.connection.readyState !== 1) return;
+  try {
+    const users = await FinanceUser.find({});
+    const baseUrl = process.env.NODE_ENV === 'production'
+      ? process.env.BASE_URL
+      : 'http://localhost:3000';
 
-  const today = new Date();
-  const yesterday = new Date(today);
-  yesterday.setDate(today.getDate() - 1);
-  yesterday.setHours(0, 0, 0, 0);
+    const today = new Date();
+    const yesterday = new Date(today);
+    yesterday.setDate(today.getDate() - 1);
+    yesterday.setHours(0, 0, 0, 0);
 
-  const endOfYesterday = new Date(yesterday);
-  endOfYesterday.setHours(23, 59, 59, 999);
-  const ymd = yesterday.toISOString().split('T')[0];
-  const Eventcal = require('../models/eventcal');
+    const endOfYesterday = new Date(yesterday);
+    endOfYesterday.setHours(23, 59, 59, 999);
+    const ymd = yesterday.toISOString().split('T')[0];
+    const Eventcal = require('../models/eventcal');
 
-  for (const user of users) {
-    if (user.isMail === false) continue;
-    if (!user.email) continue;
+    for (const user of users) {
+      if (user.isMail === false) continue;
+      if (!user.email) continue;
 
-    const hasDiary = await Eventcal.exists({
-      user: user._id,
-      date: { $gte: yesterday, $lte: endOfYesterday }
-    });
-
-    if (hasDiary) continue;
-
-    const fullUrl = `${baseUrl}/allaboutme/eventcal?date=${ymd}`;
-
-    try {
-      await sendMail({
-        to: user.email,
-        subject: '日記の記入リマインダー',
-        templateName: 'diaryReminder',
-        templateData: {
-          name: user.displayname || user.username,
-          url: fullUrl,
-          date: ymd
-        }
+      const hasDiary = await Eventcal.exists({
+        user: user._id,
+        date: { $gte: yesterday, $lte: endOfYesterday }
       });
-    } catch (err) {
-      console.error(`メール送信エラー（${user.email}）:`, err);
+
+      if (hasDiary) continue;
+
+      const fullUrl = `${baseUrl}/allaboutme/eventcal?date=${ymd}`;
+
+      try {
+        await sendMail({
+          to: user.email,
+          subject: '日記の記入リマインダー',
+          templateName: 'diaryReminder',
+          templateData: {
+            name: user.displayname || user.username,
+            url: fullUrl,
+            date: ymd
+          }
+        });
+      } catch (err) {
+        console.error(`メール送信エラー（${user.email}）:`, err);
+      }
     }
+  } catch (error) {
+    console.error('日記リマインダー cron error:', error);
   }
 }, {
-  timezone: 'Asia/Tokyo'
+  timezone: 'Asia/Tokyo',
+  noOverlap: true
 });
 
 
 // キーワードマッピング（年度）を日次バッチで更新（毎日3:10・日本時間）
-cron.schedule('10 3 * * *', async () => {
+scheduleCron('10 3 * * *', async () => {
+  if (mongoose.connection.readyState !== 1) return;
   try {
     const groupIds = await Eventcal.distinct('group');
 
@@ -1277,7 +1285,8 @@ cron.schedule('10 3 * * *', async () => {
     console.error('キーワードマッピング日次バッチ失敗:', err);
   }
 }, {
-  timezone: 'Asia/Tokyo'
+  timezone: 'Asia/Tokyo',
+  noOverlap: true
 });
 
 // 指定日の日記を一覧取得（モーダル用）

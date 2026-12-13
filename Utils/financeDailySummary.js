@@ -50,16 +50,17 @@ const buildSummaryRows = (entries) => entries.map(entry => ({
 }));
 
 const sendFinanceDailySummaries = async ({ now = new Date() } = {}) => {
-  const { hour } = getTokyoDateParts(now);
+  const { hour, minute } = getTokyoDateParts(now);
+  const configuredHour = Math.floor(minute / 10) === 0 ? hour : -1;
   const summaryDate = getPreviousTokyoDateKey(now);
   const dayStart = new Date(`${summaryDate}T00:00:00.000Z`);
   const dayEnd = new Date(dayStart.getTime() + (24 * 60 * 60 * 1000));
   const users = await FinanceUser.find({
     financeDailySummaryEnabled: true,
-    financeDailySummaryHour: hour,
+    financeDailySummaryHour: configuredHour,
     isMail: { $ne: false },
     email: { $exists: true, $ne: '' }
-  }).select('username displayname email');
+  }).select('username displayname email').lean();
 
   let sentCount = 0;
   for (const user of users) {
