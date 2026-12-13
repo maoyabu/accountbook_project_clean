@@ -1,9 +1,16 @@
 <%- include('_mailHeader') %>
-
+<% const hasDays = typeof days === 'number' && Number.isFinite(days); %>
+<% const salutation = name ? name + 'さん、' : ''; %>
 <div class="email-container">
+<% if (hasDays) { %>
   <h2>久しぶりに家計簿の入力しませんか？</h2>
-  <p><%= displayname %>さん、最後の家計簿の入力から <%= diff %> 日が経過しています。</p>
+  <p><%= salutation %>最後の家計簿の入力から <%= days %> 日が経過しています。</p>
   <p>未入力の内容があれば、以下から早めに入力しましょう！</p>
+<% } else { %>
+  <h2>家計簿をつけてみませんか？</h2>
+  <p><%= salutation %>まだ家計簿の入力がないようです。</p>
+  <p>最初の1件から、以下のリンクで入力できます。</p>
+<% } %>
   <p>
     <a href="<%= url %>/login" style="display: inline-block; padding: 10px 20px; background-color: #007BFF; color: #ffffff; text-decoration: none; border-radius: 5px;">
       家計簿にログインする

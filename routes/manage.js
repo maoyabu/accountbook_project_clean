@@ -29,33 +29,44 @@ const url = process.env.BASE_URL;
 
 //1週間以上入力が無いと、リマインドメールを送る
 const dayjs = require('dayjs');
+const {
+  resolveRecipientName,
+  resolveReminderDays,
+  daysSinceLastEntry,
+  shouldSendInactivityReminder,
+  buildInactivityReminderMail
+} = require('../Utils/inactivityReminder');
 
 // ユーザーごとに最後の入力日を調べてリマインド
 async function sendInactivityReminders() {
   const users = await FinanceUser.find({});
+  console.log(`[家計簿リマインダー] 対象ユーザー ${users.length} 人 / 参照コレクション: ${Finance.collection.name}（キー: user = User._id）`);
 
   for (const user of users) {
     if (user.isMail === false) continue;
-    const latestEntry = await Finance.findOne({ user: user._id })
-      .sort({ date: -1 }); // 最新の日付を取得
+    if (!user.email) continue;
 
-    const lastDate = latestEntry?.date;
-    const today = dayjs();
-    const diff = lastDate ? today.diff(dayjs(lastDate), 'day') : Infinity;
-    const reminderDays = Number.isInteger(user.inactivityReminderDays) ? user.inactivityReminderDays : 3;
+    try {
+      const entryCount = await Finance.countDocuments({ user: user._id });
+      const latestEntry = await Finance.findOne({ user: user._id })
+        .sort({ date: -1 }) // 最新の日付を取得
+        .select('date')
+        .lean();
 
-    if (diff >= reminderDays) {
-      await sendMail({
-        to: user.email,
-        subject: `【家計簿入力のご案内】${user.displayname}さん、最近の入力はお済みですか？`,
-        templateName: 'aweekReminder',
-        templateData: {
-          displayname: user.displayname,
-          diff,
-          url: process.env.BASE_URL
-        }      });
+      const lastDate = latestEntry?.date;
+      const days = daysSinceLastEntry(lastDate);
+      const reminderDays = resolveReminderDays(user);
+      const send = shouldSendInactivityReminder(days, reminderDays);
+      const name = resolveRecipientName(user);
 
-      console.log(`✅ ${user.displayname} さんにリマインド送信（${diff}日ぶり）`);
+      console.log(`[家計簿リマインダー] user=${user._id} 名前=${name ? 'あり' : 'なし'} 件数=${entryCount} 最終入力=${lastDate ? `${dayjs(lastDate).format('YYYY-MM-DD')}（${Object.prototype.toString.call(lastDate).slice(8, -1)}型）` : 'なし'} 経過=${days ?? '-'}日 しきい値=${reminderDays}日 送信=${send ? 'する' : 'しない'}`);
+
+      if (!send) continue;
+
+      const mail = buildInactivityReminderMail({ name, days, url: process.env.BASE_URL });
+      await sendMail({ to: user.email, ...mail });
+    } catch (err) {
+      console.error(`[家計簿リマインダー] user=${user._id} の処理でエラー:`, err);
     }
   }
 }
