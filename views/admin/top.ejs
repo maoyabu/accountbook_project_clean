@@ -36,6 +36,11 @@
   .admin-card--primary .admin-card__icon { background: #dbeafe; color: #1d4ed8; }
   .admin-card--primary .admin-card__desc { color: #1d4ed8; }
 
+  .admin-card--yellow { background: #fffbeb; border-color: #fde68a; color: #b45309; }
+  .admin-card--yellow:hover { color: #b45309; border-color: #fcd34d; }
+  .admin-card--yellow .admin-card__icon { background: #fef3c7; color: #b45309; }
+  .admin-card--yellow .admin-card__desc { color: #b45309; }
+
   .admin-stat { text-align: center; padding: 28px 16px; }
   .admin-stat__icon { font-size: 1.15rem; color: #374151; margin-bottom: 8px; }
   .admin-stat__value { font-size: 1.375rem; font-weight: 700; line-height: 1.3; }
@@ -46,13 +51,14 @@
 
 <div class="admin-dash">
   <section class="admin-dash__section">
-    <h1 class="admin-dash__title mb-4">共通システム管理</h1>
+    <h1 class="admin-dash__title mb-4">All About meシステム管理</h1>
     <div class="admin-dash__grid">
       <% commonMenus.forEach(menu => { %>
-        <a class="admin-card admin-card--primary" href="<%= menu.href %>">
+        <a class="admin-card <%= menu.tone === 'yellow' ? 'admin-card--yellow' : 'admin-card--primary' %>" href="<%= menu.href %>"<% if (menu.external) { %> target="_blank" rel="noopener noreferrer"<% } %>>
           <div class="admin-card__head">
             <span class="admin-card__icon"><i class="fa-solid <%= menu.icon %>"></i></span>
             <span class="admin-card__name"><%= menu.title %></span>
+            <% if (menu.external) { %><i class="fa-solid fa-arrow-up-right-from-square small ms-auto" title="別のタブで開きます"></i><% } %>
           </div>
           <p class="admin-card__desc"><%= menu.description %></p>
         </a>

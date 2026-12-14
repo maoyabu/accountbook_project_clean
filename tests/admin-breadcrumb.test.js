@@ -22,14 +22,14 @@ test('管理画面のテンプレートはすべてコンパイルできる', ()
   }
 });
 
-test('パンくず: 先頭は共通システム管理トップ、途中はリンク、最後は現在のページ', async () => {
+test('パンくず: 先頭はAll About meシステム管理トップ、途中はリンク、最後は現在のページ', async () => {
   const $ = cheerio.load(await ejs.renderFile(partial, {
     items: [{ label: 'お知らせ管理', href: '/admin/info' }, { label: 'お知らせ編集' }]
   }));
   const items = $('.breadcrumb-item');
   assert.equal(items.length, 3);
   assert.equal(items.eq(0).find('a').attr('href'), '/admin');
-  assert.equal(items.eq(0).text().trim(), '共通システム管理トップ');
+  assert.equal(items.eq(0).text().trim(), 'All About meシステム管理トップ');
   assert.equal(items.eq(1).find('a').attr('href'), '/admin/info');
   assert.ok(items.eq(2).hasClass('active'));
   assert.equal(items.eq(2).find('a').length, 0);

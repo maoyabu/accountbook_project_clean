@@ -54,7 +54,8 @@ const ex_cfs = [
 //管理画面トップの表示（管理者のみ）
 const ADMIN_COMMON_MENUS = [
   { href: '/admin/users', icon: 'fa-user-shield', title: 'ユーザー管理', description: 'ユーザー情報・利用サービス・メール設定の管理' },
-  { href: '/admin/groups', icon: 'fa-users-gear', title: 'グループ管理', description: 'グループの編集・削除' }
+  { href: '/admin/groups', icon: 'fa-users-gear', title: 'グループ管理', description: 'グループの編集・削除' },
+  { href: 'https://www.7daysplan.jp/admin/common/data', icon: 'fa-database', title: 'データ管理', description: '7 DAYS PLAN のデータ管理画面を開く', external: true, tone: 'yellow' }
 ];
 const ADMIN_MENUS = [
   { href: '/admin/info', icon: 'fa-bullhorn', title: 'お知らせ管理', description: 'お知らせの追加・編集・削除' },

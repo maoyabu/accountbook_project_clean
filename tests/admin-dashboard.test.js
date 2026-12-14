@@ -38,3 +38,21 @@ test('管理画面トップ: 定期処理にエラーがあれば「要確認」
   assert.equal(card.attr('href'), '/admin/logs?tab=history&serverStatus=problem');
   assert.match(card.text(), /直近24時間のエラー 3件/);
 });
+
+test('管理画面トップ: タイトルと、外部サイトのデータ管理は別タブで開く', async () => {
+  const $ = cheerio.load(await render({
+    commonMenus: [
+      { href: '/admin/users', icon: 'fa-user-shield', title: 'ユーザー管理', description: 'ユーザーの管理' },
+      { href: 'https://www.7daysplan.jp/admin/common/data', icon: 'fa-database', title: 'データ管理', description: 'データ管理', external: true, tone: 'yellow' }
+    ]
+  }));
+  assert.equal($('h1.admin-dash__title').text().trim(), 'All About meシステム管理');
+  const cards = $('.admin-dash__grid').first().find('.admin-card');
+  assert.ok(cards.eq(0).hasClass('admin-card--primary'));
+  assert.ok(cards.eq(1).hasClass('admin-card--yellow'));
+  assert.ok(!cards.eq(1).hasClass('admin-card--primary'));
+  assert.equal(cards.eq(0).attr('target'), undefined);
+  assert.equal(cards.eq(1).attr('href'), 'https://www.7daysplan.jp/admin/common/data');
+  assert.equal(cards.eq(1).attr('target'), '_blank');
+  assert.equal(cards.eq(1).attr('rel'), 'noopener noreferrer');
+});
