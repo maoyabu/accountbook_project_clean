@@ -16,8 +16,10 @@ const Items = require('../models/finance_items');
 const PersonalBudget = require('../models/finance_ex_budget_personal');
 const PersonalItem = require('../models/finance_items_personal');
 const PaymentItem = require('../models/paymentItems');
-const { correctOcrText } = require('../Utils/gptCorrection');
-const { convertHeicToJpeg } = require('../Utils/imageUtils');
+const { analyzeReceipt } = require('../Utils/receipt');
+const { prepareReceiptImage } = require('../Utils/receipt/image');
+const { buildHistoryMap } = require('../Utils/receipt/category');
+const DictEntry = require('../models/dictentry');
 const { scheduleCron } = require('../Utils/cronSchedule');
 const Group = require('../models/groups');
 const FinanceBudgetNotice = require('../models/finance_budget_notice');
@@ -26,6 +28,21 @@ const { sendFinanceDailySummaries, getTokyoDateParts } = require('../Utils/finan
 const MatometeSetting = require('../models/matomete_setting');
 const FinanceBudgetNoticeSetting = require('../models/finance_budget_notice_setting');
 const FinanceItemCategoryGroup = require('../models/finance_item_category_group');
+const FinanceBudgetMaster = require('../models/finance_budget_master');
+const BudgetTemplate = require('../models/budgetTemplate');
+const RegularEntry = require('../models/finance_regularEntry');
+const CategoryMapping = require('../models/categoryMapping');
+const {
+  SUGGESTED_CATEGORIES,
+  normalizeMasterItems,
+  parseUseCategories,
+  buildCategoryGroupsFromMaster,
+  buildMasterFromLegacy,
+  buildPersonalSelectionRows,
+  parsePersonalSelection,
+  diffMasterItems,
+  toTemplateOptions
+} = require('../Utils/budgetMaster');
 const FinanceCloseStatus = require('../models/finance_close_status');
 const FinanceCloseGroup = require('../models/finance_close_group');
 const FinanceCloseYearStatus = require('../models/finance_close_year_status');
@@ -34,7 +51,8 @@ const {
   normalizeFiscalStartMonth,
   getFiscalYearForDate,
   getPreviousFiscalYearMeta,
-  getFiscalYearStartDateInCalendarYear
+  getFiscalYearStartDateInCalendarYear,
+  getFiscalYearRange
 } = require('../Utils/fiscalYear');
 const {
   FINANCE_QUICK_MENU_ITEMS,
@@ -51,7 +69,7 @@ const path = require('path');
 // レシートの画像を保管する
 const upload = multer({
   dest: path.join(__dirname, '../public/uploads/receipts'),
-  limits: { fileSize: 5 * 1024 * 1024 },
+  limits: { fileSize: 15 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
     const ok = /^image\/(jpeg|png|heic|heif)$/i.test(file.mimetype);
     if (ok) return cb(null, true);
@@ -2146,6 +2164,229 @@ const buildGroupOnlyRows = ({ docs = [], keyField, laCf = null }) => {
   }));
 };
 
+// グループ共通の予算項目（支出・収入・控除。年度ごと）を読む。
+// 保存前の年度は、これまでの予算（支出予算・収入/控除項目・上位カテゴリー設定）から作る（この時点では保存しない）。
+const sortByOrder = (rows = []) => [...rows].sort((a, b) => a.display_order - b.display_order);
+const MASTER_ITEM_LA_CFS = ['収入項目', '控除項目', '貯蓄項目'];
+const loadBudgetMaster = async (groupId, year) => {
+  const yearStr = String(year);
+  const [saved, budgetRows, itemRows, categoryGroups] = await Promise.all([
+    FinanceBudgetMaster.findOne({ group: groupId, year: yearStr }).lean(),
+    Budget.find({ group: groupId, year: yearStr }).sort({ display_order: 1 }).lean(),
+    Items.find({ group: groupId, year: yearStr, la_cf: { $in: MASTER_ITEM_LA_CFS } }).sort({ display_order: 1 }).lean(),
+    FinanceItemCategoryGroup.find({ group: groupId, year: yearStr, target_type: '支出項目' }).sort({ display_order: 1 }).lean()
+  ]);
+  const legacy = buildMasterFromLegacy({ budgetRows, categoryGroups, itemRows });
+  if (saved) {
+    return {
+      saved: true,
+      source: 'saved',
+      use_categories: saved.use_categories === true,
+      template_name: saved.template_name || '',
+      updatedAt: saved.updatedAt || null,
+      items: sortByOrder(saved.items),
+      // 収入・控除を項目化する前に保存した年度は、これまでの収入・控除項目を使う
+      income_items: saved.income_items?.length ? sortByOrder(saved.income_items) : legacy.income_items,
+      deduction_items: saved.deduction_items?.length ? sortByOrder(saved.deduction_items) : legacy.deduction_items,
+      saving_items: saved.saving_items?.length ? sortByOrder(saved.saving_items) : legacy.saving_items
+    };
+  }
+  if (budgetRows.length > 0 || itemRows.length > 0) {
+    return { saved: false, source: 'legacy', template_name: '', updatedAt: null, ...legacy };
+  }
+  return { saved: false, source: 'empty', template_name: '', updatedAt: null, use_categories: false, items: [], income_items: [], deduction_items: [], saving_items: [] };
+};
+
+const hasMasterItems = (master) => Boolean(master)
+  && (master.items.length + master.income_items.length + master.deduction_items.length + master.saving_items.length) > 0;
+
+// 前年度の予算項目（「前年度から引き継ぐ」用）
+const loadPreviousYearMaster = async (groupId, year) => {
+  if (!/^\d{4}$/.test(String(year))) return null;
+  const previousYear = String(Number(year) - 1);
+  const previous = await loadBudgetMaster(groupId, previousYear);
+  return hasMasterItems(previous) ? { ...previous, year: previousYear } : null;
+};
+
+// 区分ごとの、家計簿明細・定期入力での項目名の欄
+const LA_CF_FINANCE_FIELD = {
+  '支出項目': 'expense_item',
+  '収入項目': 'income_item',
+  '控除項目': 'dedu_item',
+  '貯蓄項目': 'saving_item'
+};
+
+const monthKeysBetween = (start, end) => {
+  const keys = [];
+  const cursor = new Date(start.getFullYear(), start.getMonth(), 1);
+  while (cursor < end) {
+    keys.push(`${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}`);
+    cursor.setMonth(cursor.getMonth() + 1);
+  }
+  return keys;
+};
+
+// その年度の明細で使われている項目と件数
+const countItemUsageInYear = async ({ groupId, laCf, names, start, end }) => {
+  const field = LA_CF_FINANCE_FIELD[laCf];
+  if (!field || names.length === 0) return new Map();
+  const rows = await Finance.aggregate([
+    { $match: { group: new mongoose.Types.ObjectId(String(groupId)), date: { $gte: start, $lt: end }, [field]: { $in: names } } },
+    { $group: { _id: `$${field}`, count: { $sum: 1 } } }
+  ]);
+  return new Map(rows.map(row => [row._id, row.count]));
+};
+
+// 年度途中に項目名を変えたとき、その年度に登録済みのデータも新しい名前にそろえる
+//  家計簿明細（とレシート明細の予算項目）・予算到達メールの送信記録・上位カテゴリー設定・定期入力・AI の分類対応表
+const renameItemsInYearData = async ({ groupId, year, laCf, renamed, start, end }) => {
+  const field = LA_CF_FINANCE_FIELD[laCf];
+  const result = { entries: 0, regularEntries: 0 };
+  if (!field || renamed.length === 0) return result;
+  const groupObjectId = new mongoose.Types.ObjectId(String(groupId));
+  const inYear = { group: groupObjectId, date: { $gte: start, $lt: end } };
+  const months = monthKeysBetween(start, end);
+  for (const { from, to } of renamed) {
+    const updated = await Finance.updateMany({ ...inYear, [field]: from }, { $set: { [field]: to } });
+    result.entries += updated.modifiedCount || 0;
+    const regular = await RegularEntry.updateMany({ group: groupObjectId, [field]: from }, { $set: { [field]: to } });
+    result.regularEntries += regular.modifiedCount || 0;
+    await FinanceItemCategoryGroup.updateMany(
+      { group: groupObjectId, year: String(year), target_type: laCf, item_names: from },
+      { $set: { 'item_names.$': to } }
+    );
+    if (laCf === '支出項目') {
+      await Finance.updateMany(
+        { ...inYear, 'tags.category': from },
+        { $set: { 'tags.$[tag].category': to } },
+        { arrayFilters: [{ 'tag.category': from }] }
+      );
+      await FinanceBudgetNotice.updateMany(
+        { group: groupObjectId, month: { $in: months }, targetType: 'item', targetKey: from },
+        { $set: { targetKey: to } }
+      );
+    }
+  }
+  if (laCf === '支出項目') {
+    const mappingDoc = await CategoryMapping.findOne({ group: groupObjectId });
+    if (mappingDoc?.mapping) {
+      let changed = false;
+      renamed.forEach(({ from, to }) => {
+        mappingDoc.mapping.forEach((value, key) => {
+          if (value === from) { mappingDoc.mapping.set(key, to); changed = true; }
+        });
+      });
+      if (changed) {
+        mappingDoc.updatedAt = new Date();
+        await mappingDoc.save();
+      }
+    }
+  }
+  return result;
+};
+
+// その年度の明細がすでにあれば「運用中」。運用中の年度は予算項目を変えられない（予算額は変えられる）
+const getBudgetYearLock = async (groupId, year) => {
+  const fiscalStartMonth = await getGroupFiscalStartMonth(groupId);
+  const { start, end } = getFiscalYearRange(Number(year), fiscalStartMonth);
+  const entry = await Finance.findOne({ group: groupId, date: { $gte: start, $lt: end } }).select('_id').lean();
+  return { locked: Boolean(entry), start, end };
+};
+
+const fetchBudgetTemplateOptions = async () => {
+  const templates = await BudgetTemplate.find({ published: true })
+    .sort({ display_order: 1, createdAt: 1 })
+    .lean();
+  return toTemplateOptions(templates);
+};
+
+// 上位カテゴリーを使う年度は、支出区分の上位カテゴリー設定を支出項目の設定から作り直す（月次表示の設定は名前で引き継ぐ）
+const syncExpenseCategoryGroupsFromMaster = async ({ groupId, year, items }) => {
+  const yearStr = String(year);
+  const existing = await FinanceItemCategoryGroup.find({ group: groupId, year: yearStr, target_type: '支出項目' }).lean();
+  const monthlyByName = new Map(existing.map(row => [row.name, row.show_in_monthly_calendar === true]));
+  const now = new Date();
+  const rows = buildCategoryGroupsFromMaster(items).map(row => ({
+    ...row,
+    target_type: '支出項目',
+    show_in_monthly_calendar: monthlyByName.get(row.name) === true,
+    group: groupId,
+    year: yearStr,
+    entry_date: now,
+    update_date: now
+  }));
+  await FinanceItemCategoryGroup.deleteMany({ group: groupId, year: yearStr, target_type: '支出項目' });
+  if (rows.length > 0) {
+    await FinanceItemCategoryGroup.insertMany(rows);
+  }
+};
+
+// 予算項目の変更をメンバーの個人予算に反映する
+//  名前の変更 → 予算額ごと引き継ぐ / 削除 → 個人予算から外す / 追加 → 予算を設定済みのメンバーに 0 円で追加
+//  この年度のその区分の個人予算がまだ誰にもない場合は、全メンバーに全項目を 0 円で登録する（入力画面に項目が出るように）
+const applyListChangesToPersonal = async ({ Model, keyField, baseFilter, extraFields = {}, items, changes, memberIds = [] }) => {
+  for (const { from, to } of changes.renamed) {
+    await Model.updateMany({ ...baseFilter, [keyField]: from }, { $set: { [keyField]: to } });
+  }
+  if (changes.removed.length > 0) {
+    await Model.deleteMany({ ...baseFilter, [keyField]: { $in: changes.removed } });
+  }
+  const existingUserIds = await Model.distinct('user', baseFilter);
+  const isFirstSetup = existingUserIds.length === 0;
+  const targetItems = isFirstSetup ? items.map(row => row.item) : changes.added;
+  const targetUserIds = isFirstSetup ? memberIds : existingUserIds;
+  if (targetItems.length > 0 && targetUserIds.length > 0) {
+    const now = new Date();
+    const orderByName = new Map(items.map(row => [row.item, row.display_order]));
+    const docs = [];
+    targetUserIds.forEach((userId) => {
+      targetItems.forEach((item) => {
+        docs.push({
+          ...baseFilter,
+          ...extraFields,
+          display_order: orderByName.get(item) || 9999,
+          [keyField]: item,
+          budget: 0,
+          user: userId,
+          entry_date: now,
+          update_date: now
+        });
+      });
+    });
+    await Model.insertMany(docs);
+  }
+  if (items.length > 0) {
+    await Model.bulkWrite(items.map(row => ({
+      updateMany: {
+        filter: { ...baseFilter, [keyField]: row.item },
+        update: { $set: { display_order: row.display_order } }
+      }
+    })));
+  }
+};
+
+const applyBudgetMasterChangesToPersonal = async ({ groupId, year, lists, memberIds }) => {
+  const yearStr = String(year);
+  await applyListChangesToPersonal({
+    Model: PersonalBudget,
+    keyField: 'expense_item',
+    baseFilter: { group: groupId, year: yearStr },
+    items: lists.expense.items,
+    changes: lists.expense.changes,
+    memberIds
+  });
+  for (const [laCf, list] of [['収入項目', lists.income], ['控除項目', lists.deduction], ['貯蓄項目', lists.saving]]) {
+    await applyListChangesToPersonal({
+      Model: PersonalItem,
+      keyField: 'item',
+      baseFilter: { group: groupId, year: yearStr, la_cf: laCf },
+      items: list.items,
+      changes: list.changes,
+      memberIds
+    });
+  }
+};
+
 const CATEGORY_GROUP_TYPES = ['収入項目', '支出項目', '控除項目', '貯蓄項目'];
 
 const normalizeCategoryGroupType = (value) => {
@@ -2233,15 +2474,25 @@ router.get('/budget', isLoggedIn, async (req, res) => {
 
   const fiscalStartMonth = await getGroupFiscalStartMonth(activeGroupId);
   const selectedYear = resolveBudgetYear(req.query.year, getCurrentFiscalYear(fiscalStartMonth));
-  const [{ groupDoc, members }, matometeSetting, noticeSetting, categoryGroupItemOptions, categoryGroups] = await Promise.all([
+  const [{ groupDoc, members }, matometeSetting, noticeSetting, categoryGroupItemOptions, allCategoryGroups, budgetMaster] = await Promise.all([
     getFinanceBudgetMembers(activeGroupId),
     MatometeSetting.findOne({ group: activeGroupId }),
     FinanceBudgetNoticeSetting.findOne({ group: activeGroupId }),
     fetchCategoryGroupItemOptions(activeGroupId, selectedYear),
     FinanceItemCategoryGroup.find({ group: activeGroupId, year: selectedYear })
       .sort({ target_type: 1, display_order: 1, name: 1 })
-      .lean()
+      .lean(),
+    loadBudgetMaster(activeGroupId, selectedYear)
   ]);
+  const budgetYearLock = await getBudgetYearLock(activeGroupId, selectedYear);
+  // 上位カテゴリーを使う年度は、支出区分の上位カテゴリーを「支出項目の設定」で管理する
+  const expenseCategoryManaged = budgetMaster.saved && budgetMaster.use_categories;
+  const categoryGroups = expenseCategoryManaged
+    ? allCategoryGroups.filter(row => row.target_type !== '支出項目')
+    : allCategoryGroups;
+  const managedExpenseCategoryGroups = expenseCategoryManaged
+    ? allCategoryGroups.filter(row => row.target_type === '支出項目')
+    : [];
 
   if (!groupDoc) {
     req.flash('error', 'グループ情報が見つかりません');
@@ -2275,9 +2526,26 @@ router.get('/budget', isLoggedIn, async (req, res) => {
         : 7,
       walletManagementEnabled: groupDoc?.financeWalletManagementEnabled === true
     },
-    categoryGroupTypes: CATEGORY_GROUP_TYPES,
+    categoryGroupTypes: expenseCategoryManaged
+      ? CATEGORY_GROUP_TYPES.filter(type => type !== '支出項目')
+      : CATEGORY_GROUP_TYPES,
     categoryGroupItemOptions,
     categoryGroups,
+    expenseCategoryManaged,
+    managedExpenseCategoryGroups,
+    budgetMasterSummary: {
+      saved: budgetMaster.saved,
+      source: budgetMaster.source,
+      useCategories: budgetMaster.use_categories,
+      itemCount: budgetMaster.items.length,
+      incomeCount: budgetMaster.income_items.length,
+      deductionCount: budgetMaster.deduction_items.length,
+      savingCount: budgetMaster.saving_items.length,
+      locked: budgetYearLock.locked,
+      nextYear: String(Number(selectedYear) + 1),
+      categoryCount: budgetMaster.use_categories ? buildCategoryGroupsFromMaster(budgetMaster.items).length : 0,
+      templateName: budgetMaster.template_name
+    },
     quickMenuOptions: FINANCE_QUICK_MENU_ITEMS,
     quickMenuEnabled: req.user?.financeQuickMenuEnabled !== false,
     quickMenuSettings: buildQuickMenuItems(req.user?.financeQuickMenuItems).map((item) => ({
@@ -2337,10 +2605,30 @@ router.post('/budget/category-groups', isLoggedIn, async (req, res) => {
 
     const fiscalStartMonth = await getGroupFiscalStartMonth(groupId);
     const year = resolveBudgetYear(req.body.year, getCurrentFiscalYear(fiscalStartMonth));
-    const rows = normalizeCategoryGroupRows(req.body.categoryGroups);
+    const master = await FinanceBudgetMaster.findOne({ group: groupId, year }).select('use_categories').lean();
+    const expenseCategoryManaged = master?.use_categories === true;
+    let rows = normalizeCategoryGroupRows(req.body.categoryGroups);
     const now = new Date();
 
-    await FinanceItemCategoryGroup.deleteMany({ group: groupId, year });
+    if (expenseCategoryManaged) {
+      // 支出区分の上位カテゴリーは「支出項目の設定」で管理しているので、ここでは月次表示だけを更新する
+      rows = rows.filter(row => row.target_type !== '支出項目');
+      const rawMonthly = req.body.expenseCategoryMonthly;
+      const monthlyNames = (Array.isArray(rawMonthly) ? rawMonthly : (rawMonthly ? [rawMonthly] : [])).map(String);
+      await FinanceItemCategoryGroup.updateMany(
+        { group: groupId, year, target_type: '支出項目' },
+        { $set: { show_in_monthly_calendar: false, update_date: now } }
+      );
+      if (monthlyNames.length > 0) {
+        await FinanceItemCategoryGroup.updateMany(
+          { group: groupId, year, target_type: '支出項目', name: { $in: monthlyNames } },
+          { $set: { show_in_monthly_calendar: true, update_date: now } }
+        );
+      }
+      await FinanceItemCategoryGroup.deleteMany({ group: groupId, year, target_type: { $ne: '支出項目' } });
+    } else {
+      await FinanceItemCategoryGroup.deleteMany({ group: groupId, year });
+    }
     if (rows.length > 0) {
       await FinanceItemCategoryGroup.insertMany(rows.map((row) => ({
         ...row,
@@ -2357,6 +2645,175 @@ router.post('/budget/category-groups', isLoggedIn, async (req, res) => {
     console.error('上位カテゴリー設定保存エラー:', err);
     req.flash('error', '上位カテゴリー設定の保存に失敗しました');
     return res.redirect('/finance/budget');
+  }
+});
+
+// 支出項目の設定（グループ共通・年度ごと）
+router.get('/budget/expense-items', isLoggedIn, async (req, res) => {
+  try {
+    const activeGroupId = normalizeIdString(req.session.activeGroupId);
+    if (!activeGroupId) {
+      req.flash('error', 'アクティブなグループが選択されていません');
+      return res.redirect('/group_list');
+    }
+    const fiscalStartMonth = await getGroupFiscalStartMonth(activeGroupId);
+    const year = resolveBudgetYear(req.query.year, getCurrentFiscalYear(fiscalStartMonth));
+    const [{ groupDoc }, current, previousMaster, templateOptions, lock] = await Promise.all([
+      getFinanceBudgetMembers(activeGroupId),
+      loadBudgetMaster(activeGroupId, year),
+      loadPreviousYearMaster(activeGroupId, year),
+      fetchBudgetTemplateOptions(),
+      getBudgetYearLock(activeGroupId, year)
+    ]);
+    if (!groupDoc) {
+      req.flash('error', 'グループ情報が見つかりません');
+      return res.redirect('/group_list');
+    }
+
+    // 新規・次年度の設定は「前年度から引き継ぐ」か「テンプレートを取り込む」を選んでから編集する
+    let master = current;
+    let mode = lock.locked ? 'locked' : 'edit';
+    // 運用中の年度でも、確認のうえで項目の追加・名前の変更はできる
+    if (lock.locked && req.query.operate === '1') mode = 'operate';
+    if (!lock.locked) {
+      const start = String(req.query.start || '');
+      if (start === 'previous' && previousMaster) {
+        master = { ...previousMaster, saved: false, source: 'previous', updatedAt: null };
+      } else if (start === 'template') {
+        const template = templateOptions.find(t => t.id === String(req.query.template || '')) || templateOptions[0];
+        master = {
+          saved: false,
+          source: 'template',
+          template_name: template.name,
+          use_categories: template.use_categories,
+          items: template.items,
+          income_items: template.income_items || [],
+          deduction_items: template.deduction_items || [],
+          saving_items: template.saving_items || []
+        };
+      } else if (!hasMasterItems(current) || req.query.restart === '1') {
+        mode = 'choose';
+      }
+    }
+
+    res.render('finance/budgetExpenseItems', {
+      year,
+      groupName: groupDoc.group_name || 'グループ',
+      master,
+      mode,
+      lock,
+      currentSaved: current.saved,
+      previousMaster,
+      templateOptions,
+      suggestedCategories: SUGGESTED_CATEGORIES
+    });
+  } catch (err) {
+    console.error('❌ 予算項目設定の表示エラー:', err);
+    req.flash('error', '予算項目の設定画面を表示できませんでした');
+    res.redirect('/finance/budget');
+  }
+});
+
+router.post('/budget/expense-items', isLoggedIn, async (req, res) => {
+  const activeGroupId = normalizeIdString(req.session.activeGroupId);
+  if (!activeGroupId) {
+    req.flash('error', 'アクティブなグループが選択されていません');
+    return res.redirect('/group_list');
+  }
+  const fiscalStartMonth = await getGroupFiscalStartMonth(activeGroupId);
+  const year = resolveBudgetYear(req.body.year, getCurrentFiscalYear(fiscalStartMonth));
+  const backUrl = `/finance/budget/expense-items?year=${encodeURIComponent(year)}`;
+  try {
+    const lock = await getBudgetYearLock(activeGroupId, year);
+    if (lock.locked && req.body.confirm_operating !== 'on') {
+      req.flash('error', `${year}年度は運用中です。年度途中の修正は、内容を確認するチェックを入れてから保存してください。`);
+      return res.redirect(`${backUrl}&operate=1`);
+    }
+
+    const useCategories = parseUseCategories(req.body.use_categories);
+    const items = normalizeMasterItems(req.body.items, { useCategories });
+    const incomeItems = normalizeMasterItems(req.body.incomeItems);
+    const deductionItems = normalizeMasterItems(req.body.deduItems);
+    const savingItems = normalizeMasterItems(req.body.savingItems);
+    if (items.length === 0) {
+      req.flash('error', '支出項目を1つ以上登録してください');
+      return res.redirect(lock.locked ? `${backUrl}&operate=1` : backUrl);
+    }
+
+    const { members } = await getFinanceBudgetMembers(activeGroupId);
+    // 個人予算がまだない年度は、従来のグループ予算から作ってから変更を反映する
+    await seedPersonalBudgetsIfMissing({ groupId: activeGroupId, year, members });
+
+    const previous = await loadBudgetMaster(activeGroupId, year);
+    const lists = {
+      expense: { laCf: '支出項目', items, changes: diffMasterItems({ previousNames: previous.items.map(r => r.item), rowsInput: req.body.items, items }) },
+      income: { laCf: '収入項目', items: incomeItems, changes: diffMasterItems({ previousNames: previous.income_items.map(r => r.item), rowsInput: req.body.incomeItems, items: incomeItems }) },
+      deduction: { laCf: '控除項目', items: deductionItems, changes: diffMasterItems({ previousNames: previous.deduction_items.map(r => r.item), rowsInput: req.body.deduItems, items: deductionItems }) },
+      saving: { laCf: '貯蓄項目', items: savingItems, changes: diffMasterItems({ previousNames: previous.saving_items.map(r => r.item), rowsInput: req.body.savingItems, items: savingItems }) }
+    };
+
+    // 運用中の年度：明細で使っている項目は削除できない（名前の変更はできる）
+    if (lock.locked) {
+      const blocked = [];
+      for (const list of Object.values(lists)) {
+        const usage = await countItemUsageInYear({ groupId: activeGroupId, laCf: list.laCf, names: list.changes.removed, start: lock.start, end: lock.end });
+        usage.forEach((count, name) => blocked.push(`${list.laCf.replace('項目', '')}「${name}」（明細${count}件）`));
+      }
+      if (blocked.length > 0) {
+        req.flash('error', `この年度の明細で使っている項目は削除できません：${blocked.join('、')}。使わなくなった項目は、メンバーの予算額を0円にしてください。`);
+        return res.redirect(`${backUrl}&operate=1`);
+      }
+    }
+
+    await FinanceBudgetMaster.findOneAndUpdate(
+      { group: activeGroupId, year },
+      {
+        $set: {
+          use_categories: useCategories,
+          items,
+          income_items: incomeItems,
+          deduction_items: deductionItems,
+          saving_items: savingItems,
+          template_name: String(req.body.template_name || previous.template_name || '').trim().slice(0, 60),
+          updatedBy: req.user._id
+        }
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+
+    if (useCategories) {
+      await syncExpenseCategoryGroupsFromMaster({ groupId: activeGroupId, year, items });
+    }
+    await applyBudgetMasterChangesToPersonal({
+      groupId: activeGroupId,
+      year,
+      lists,
+      memberIds: members.map(member => member.id)
+    });
+    let renamedData = { entries: 0, regularEntries: 0 };
+    if (lock.locked) {
+      for (const list of Object.values(lists)) {
+        const result = await renameItemsInYearData({ groupId: activeGroupId, year, laCf: list.laCf, renamed: list.changes.renamed, start: lock.start, end: lock.end });
+        renamedData.entries += result.entries;
+        renamedData.regularEntries += result.regularEntries;
+      }
+    }
+    await aggregatePersonalBudgetsToGroup({ groupId: activeGroupId, year });
+    await logAction({ req, action: lock.locked ? '年度途中の修正' : '保存', target: '予算項目の設定' });
+
+    const count = (key) => Object.values(lists).reduce((sum, list) => sum + list.changes[key].length, 0);
+    const notes = [];
+    if (count('renamed')) notes.push(`名前の変更 ${count('renamed')}件`);
+    if (count('added')) notes.push(`追加 ${count('added')}件`);
+    if (count('removed')) notes.push(`削除 ${count('removed')}件`);
+    if (renamedData.entries) notes.push(`登録済みの明細 ${renamedData.entries}件の項目名を変更`);
+    if (renamedData.regularEntries) notes.push(`定期入力 ${renamedData.regularEntries}件の項目名を変更`);
+    req.flash('success', `${year}年度の予算項目を保存しました${notes.length ? `（${notes.join('・')}）` : ''}。続けて各メンバーの予算額を設定してください。`);
+    return res.redirect(`/finance/budget?year=${encodeURIComponent(year)}`);
+  } catch (err) {
+    console.error('❌ 予算項目設定の保存エラー:', err);
+    req.flash('error', '予算項目の保存に失敗しました');
+    return res.redirect(backUrl);
   }
 });
 
@@ -2706,42 +3163,22 @@ router.post('/budget/setup', isLoggedIn, async (req, res) => {
       members
     });
 
-    let personalExpenseRows = await PersonalBudget.find({
-      group: activeGroupId,
-      user: requestedUserId,
-      year
-    }).sort({ display_order: 1 });
-    if (personalExpenseRows.length === 0) {
-      personalExpenseRows = await Budget.find({ group: activeGroupId, year }).sort({ display_order: 1 });
-    }
-    const budgetItems = personalExpenseRows.length > 0
-      ? sanitizeBudgetRowsForForm(personalExpenseRows, 'expense_item')
-      : buildDefaultBudgetRows(ex_cfs, 'expense_item');
-
-    const loadPersonalItems = async (laCf, defaults) => {
-      let rows = await PersonalItem.find({
-        group: activeGroupId,
-        user: requestedUserId,
-        la_cf: laCf,
-        year
-      }).sort({ display_order: 1 });
-      if (rows.length === 0) {
-        rows = await Items.find({ group: activeGroupId, la_cf: laCf, year }).sort({ display_order: 1 });
-      }
-      if (rows.length === 0) {
-        rows = await Items.find({ group: activeGroupId, la_cf: laCf, year: { $exists: false } }).sort({ display_order: 1 });
-      }
-      if (rows.length === 0) {
-        return buildDefaultBudgetRows(defaults, 'item');
-      }
-      return sanitizeBudgetRowsForForm(rows, 'item');
-    };
-
-    const [incomeItems, deduItems, savingItems] = await Promise.all([
-      loadPersonalItems('収入項目', defaultInItems.slice(1)),
-      loadPersonalItems('控除項目', defaultDeduCfs.slice(1)),
-      loadPersonalItems('貯蓄項目', defaultSavingCfs.slice(1))
+    const [master, lock, personalExpenseRows, personalItemRows] = await Promise.all([
+      loadBudgetMaster(activeGroupId, year),
+      getBudgetYearLock(activeGroupId, year),
+      PersonalBudget.find({ group: activeGroupId, user: requestedUserId, year }).sort({ display_order: 1 }).lean(),
+      PersonalItem.find({ group: activeGroupId, user: requestedUserId, year }).sort({ display_order: 1 }).lean()
     ]);
+    // グループ共通の項目に、本人の「使う／使わない」と予算額を重ねる。運用中の年度は使っている項目だけを出す
+    const selection = (masterItems, personalRows, keyField) => {
+      const rows = buildPersonalSelectionRows({ masterItems, personalRows, keyField });
+      return lock.locked ? rows.filter(row => personalRows.length === 0 ? false : row.checked) : rows;
+    };
+    const byLaCf = (laCf) => personalItemRows.filter(row => row.la_cf === laCf);
+    const budgetItems = selection(master.items, personalExpenseRows, 'expense_item');
+    const incomeItems = selection(master.income_items, byLaCf('収入項目'), 'item');
+    const deduItems = selection(master.deduction_items, byLaCf('控除項目'), 'item');
+    const savingItems = selection(master.saving_items, byLaCf('貯蓄項目'), 'item');
 
     res.render('finance/budget', {
       groupId: activeGroupId,
@@ -2749,6 +3186,9 @@ router.post('/budget/setup', isLoggedIn, async (req, res) => {
       userId: requestedUserId,
       targetUserName: targetMember.name,
       budgetItems,
+      useCategories: master.use_categories,
+      masterSaved: master.saved,
+      locked: lock.locked,
       incomeItems,
       deduItems,
       savingItems
@@ -2777,58 +3217,51 @@ router.post('/budget/save', isLoggedIn, async (req, res) => {
       return res.redirect(`/finance/budget?year=${encodeURIComponent(year)}`);
     }
 
-    await PersonalBudget.deleteMany({ group: activeGroupId, year, user: targetUserId });
-    await PersonalItem.deleteMany({
-      group: activeGroupId,
-      year,
-      user: targetUserId,
-      la_cf: { $in: ['収入項目', '控除項目', '貯蓄項目', 'income', 'deduction', 'saving'] }
-    });
-
+    const [master, lock, currentExpenseRows, currentItemRows] = await Promise.all([
+      loadBudgetMaster(activeGroupId, year),
+      getBudgetYearLock(activeGroupId, year),
+      PersonalBudget.find({ group: activeGroupId, year, user: targetUserId }).lean(),
+      PersonalItem.find({ group: activeGroupId, year, user: targetUserId }).lean()
+    ]);
     const now = new Date();
-    const expenseArray = Array.isArray(req.body.items) ? req.body.items : Object.values(req.body.items || {});
-    const personalExpenseRows = expenseArray
-      .map((row) => sanitizeBudgetRow(row, 'expense_item'))
-      .filter(Boolean)
-      .map((row, index) => ({
-        display_order: row.display_order < 9999 ? row.display_order : index + 1,
-        group: activeGroupId,
-        user: targetUserId,
-        year,
-        expense_item: row.expense_item,
-        budget: row.budget,
-        entry_date: now,
-        update_date: now
-      }));
-    if (personalExpenseRows.length > 0) {
-      await PersonalBudget.insertMany(personalExpenseRows);
-    }
 
-    const buildPersonalItems = (rowsInput, laCf) => {
-      const rows = Array.isArray(rowsInput) ? rowsInput : Object.values(rowsInput || {});
-      return rows
-        .map((row) => sanitizeBudgetRow(row, 'item'))
-        .filter(Boolean)
-        .map((row, index) => ({
-          display_order: row.display_order < 9999 ? row.display_order : index + 1,
-          group: activeGroupId,
-          user: targetUserId,
-          year,
-          la_cf: laCf,
-          item: row.item,
+    // 支出・収入・控除・貯蓄：グループ共通の項目から選ぶ
+    const lists = [
+      { Model: PersonalBudget, keyField: 'expense_item', input: req.body.items, masterItems: master.items, current: currentExpenseRows, filter: {} },
+      { Model: PersonalItem, keyField: 'item', input: req.body.incomeItems, masterItems: master.income_items, current: currentItemRows.filter(r => r.la_cf === '収入項目'), filter: { la_cf: '収入項目' } },
+      { Model: PersonalItem, keyField: 'item', input: req.body.deduItems, masterItems: master.deduction_items, current: currentItemRows.filter(r => r.la_cf === '控除項目'), filter: { la_cf: '控除項目' } },
+      { Model: PersonalItem, keyField: 'item', input: req.body.savingItems, masterItems: master.saving_items, current: currentItemRows.filter(r => r.la_cf === '貯蓄項目'), filter: { la_cf: '貯蓄項目' } }
+    ];
+    for (const list of lists) {
+      const baseFilter = { group: activeGroupId, year, user: targetUserId, ...list.filter };
+      const currentNames = new Set(list.current.map(row => row[list.keyField]));
+      if (lock.locked) {
+        // 運用中の年度は、いま使っている項目の予算額だけを更新する（項目の追加・削除はしない）
+        const rows = parsePersonalSelection(list.input, { allowedNames: currentNames, keyField: list.keyField, requireCheck: false });
+        if (rows.length > 0) {
+          await list.Model.bulkWrite(rows.map(row => ({
+            updateMany: {
+              filter: { ...baseFilter, [list.keyField]: row[list.keyField] },
+              update: { $set: { budget: row.budget, update_date: now } }
+            }
+          })));
+        }
+        continue;
+      }
+      const masterOrder = new Map(list.masterItems.map((row, index) => [row.item, index + 1]));
+      const allowed = new Set([...masterOrder.keys(), ...currentNames]);
+      const selected = parsePersonalSelection(list.input, { allowedNames: allowed, keyField: list.keyField });
+      await list.Model.deleteMany(baseFilter);
+      if (selected.length > 0) {
+        await list.Model.insertMany(selected.map(row => ({
+          ...baseFilter,
+          display_order: masterOrder.get(row[list.keyField]) || (list.masterItems.length + row.display_order),
+          [list.keyField]: row[list.keyField],
           budget: row.budget,
           entry_date: now,
           update_date: now
-        }));
-    };
-
-    const personalItemRows = [
-      ...buildPersonalItems(req.body.incomeItems, '収入項目'),
-      ...buildPersonalItems(req.body.deduItems, '控除項目'),
-      ...buildPersonalItems(req.body.savingItems, '貯蓄項目')
-    ];
-    if (personalItemRows.length > 0) {
-      await PersonalItem.insertMany(personalItemRows);
+        })));
+      }
     }
 
     await aggregatePersonalBudgetsToGroup({ groupId: activeGroupId, year });
@@ -2899,7 +3332,7 @@ router.delete('/payment-items/:id', isLoggedIn, async (req, res) => {
 
 //新規レシートから家計簿登録の流れ
 //レシート読み取り、結果表示の画面（OCR+GPT補正対応）
-router.get('/receipt/new', isLoggedIn, upload.single('receiptImage'), async (req, res) => {
+router.get('/receipt/new', isLoggedIn, async (req, res) => {
     const activeGroupId = req.session.activeGroupId;
     if (!activeGroupId) {
         req.flash('error', 'アクティブなグループが選択されていません');
@@ -2908,350 +3341,272 @@ router.get('/receipt/new', isLoggedIn, upload.single('receiptImage'), async (req
     const fiscalStartMonth = await getGroupFiscalStartMonth(activeGroupId);
     const yearForItems = getCurrentFiscalYear(fiscalStartMonth);
     await loadCfItems(req, yearForItems, fiscalStartMonth);
-    const currentUser = await FinanceUser.findById(req.user._id).populate('groups');
-    const allUsers = await FinanceUser.find({ groups: req.session.activeGroupId });
-
-    let ocrData = { storeName: '', date: '', tags: [] };
-    if (req.file && req.file.path) {
-        let filePath = req.file.path;
-        const convertedPath = await convertHeicToJpeg(filePath);
-        if (convertedPath) filePath = convertedPath;
-
-        try {
-            const [result] = await getVisionClient().textDetection(filePath);
-            const ocrText = result.textAnnotations[0]?.description || '';
-            const corrected = await correctOcrText(ocrText);
-            let gptCorrected = {
-                storeName: corrected?.storeName || '',
-                amount: corrected?.amount?.replace(/[^\d]/g, '') || '',
-                date: corrected?.date?.replace(/\//g, '-').replace(/(\d{4})-(\d{1,2})-(\d{1,2})/, (_, y, m, d) => `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`) || '',
-                tags: (corrected?.tags || []).map(tag => ({
-                    name: tag.name,
-                    category: tag.category || '',
-                    gptCategory: tag.gptCategory || '',
-                    price: Number(tag.price) || 0
-                }))
-            };
-
-            // タグを支出区分別に整理
-            const grouped = {};
-            for (const tag of gptCorrected.tags) {
-                const key = tag.category || '未分類';
-                if (!grouped[key]) grouped[key] = { category: key, tags: [], amount: 0 };
-                grouped[key].tags.push(tag);
-                grouped[key].amount += tag.price;
-            }
-
-            ocrData = {
-                storeName: gptCorrected.storeName,
-                date: gptCorrected.date,
-                tagGroups: Object.values(grouped)
-            };
-            // console.log('✅ OCR結果:', ocrData);
-            fs.unlink(filePath, () => {});
-        } catch (err) {
-            console.error('❌ レシートOCR処理失敗:', err);
-        }
-    }
+    const [currentUser, receiptCategories] = await Promise.all([
+      FinanceUser.findById(req.user._id),
+      loadReceiptCategories(activeGroupId, yearForItems)
+    ]);
 
     res.render('receipt/new', {
         page: 'receipt',
         currentUser,
         activeGroupId,
-        allUsers,
         pay_cfs: global.pay_cfs,
-        la_cfs,
-        ocrData,
+        receiptCategories,
         memo: ''
     });
 });
 
-// OCR結果から、商品明細ではない行を最後に除外する安全弁。
-function filterReceiptItems(items, totalAmount) {
-  const blocked = /電話|TEL|住所|〒|営業時間|レシート|会員|ポイント|クーポン|キャンペーン|小計|合計|お預り|お釣り|値引き|消費税|税率/i;
-  const valid = Array.isArray(items) ? items.filter(item => {
-    const name = String(item?.name || '').trim();
-    const price = Number(item?.price);
-    return name && !blocked.test(name) && Number.isFinite(price) && price > 0;
-  }) : [];
-  const itemTotal = valid.reduce((sum, item) => sum + Number(item.price), 0);
-  const total = Number(totalAmount) || 0;
-  return {
-    items: valid,
-    itemTotal,
-    total,
-    difference: total > 0 ? total - itemTotal : null,
-    // 合計と明細合計は厳密に一致させる。
-    isConsistent: total > 0 && total === itemTotal
-  };
+// レシートの明細に割り当てる予算項目（その年度のグループ共通の支出項目。説明・上位カテゴリーつき）
+const RECEIPT_TAX_CATEGORY = '外税';
+async function loadReceiptCategories(groupId, year) {
+  const master = await loadBudgetMaster(groupId, year);
+  let categories = master.items.map(row => ({
+    name: row.item,
+    group: master.use_categories ? (row.category || '') : '',
+    description: row.description || ''
+  }));
+  if (categories.length === 0) {
+    categories = ex_cfs.map(name => ({ name, group: '', description: '' }));
+  }
+  return categories.filter(c => c.name !== RECEIPT_TAX_CATEGORY);
 }
 
-// OCR処理ルート (Google Cloud Vision API)
-router.post('/ocrNew', upload.single('receiptImage'), async (req, res) => {
-  if (!req.file || !req.file.path) {
-    console.error('❌ ファイルがアップロードされていません');
-    return res.status(400).json({ error: 'レシート画像が見つかりません' });
+// このグループで過去に明細へ付けた予算項目（商品名 → 予算項目）
+async function loadReceiptHistory(groupId, categoryNames) {
+  if (!mongoose.Types.ObjectId.isValid(String(groupId))) return new Map();
+  const rows = await Finance.aggregate([
+    { $match: { group: new mongoose.Types.ObjectId(String(groupId)), 'tags.0': { $exists: true } } },
+    { $sort: { date: -1, _id: -1 } },
+    { $limit: 3000 },
+    { $unwind: '$tags' },
+    { $project: { _id: 0, name: '$tags.name', category: '$tags.category' } }
+  ]);
+  return buildHistoryMap(rows, new Set(categoryNames));
+}
+
+// レシート画像の読み取り（Google Cloud Vision → 行の復元 → AI で明細化 → 検算 → 予算項目の割り当て）
+router.post('/ocrNew', isLoggedIn, upload.single('receiptImage'), async (req, res) => {
+  const uploadedPath = req.file?.path;
+  const cleanup = () => { if (uploadedPath) fs.unlink(uploadedPath, () => {}); };
+  if (!uploadedPath) {
+    return res.status(400).json({ success: false, message: 'レシート画像が見つかりません' });
+  }
+  const groupId = req.session.activeGroupId;
+  if (!groupId) {
+    cleanup();
+    return res.status(400).json({ success: false, message: 'アクティブなグループが選択されていません' });
   }
 
-  let filePath = req.file.path;
-
-  // 🔄 HEIC画像をJPEGに変換
-  const convertedPath = await convertHeicToJpeg(filePath);
-  if (!convertedPath) {
-    return res.status(500).send('画像の変換に失敗しました');
+  let imageBuffer;
+  try {
+    imageBuffer = await prepareReceiptImage(uploadedPath);
+  } catch (err) {
+    console.error('❌ レシート画像の変換に失敗:', err);
+    cleanup();
+    return res.status(400).json({ success: false, message: '画像を読み込めませんでした。JPEG・PNG・HEIC の画像を指定してください。' });
   }
-  filePath = convertedPath;
+  cleanup();
 
   try {
-    const [result] = await getVisionClient().textDetection(filePath);
-    const ocrText = result.textAnnotations[0]?.description || '';
-
-    // GPTで補正された結果を取得
-    const corrected = await correctOcrText(ocrText);
-
-    // 補正結果の詳細ログ
-    if (corrected) {
-      // 明示的に文字列変換
-      corrected.amount = String(corrected.amount ?? '');
-      corrected.date = String(corrected.date ?? '');
-      const { storeName, amount, date } = corrected;
-      if (!storeName || !amount || !date) {
-        console.warn('⚠️ GPT補正の結果のうち、欠落データがあります:', {
-          storeName,
-          amount,
-          date
-        });
-      }
+    const fiscalStartMonth = await getGroupFiscalStartMonth(groupId);
+    const year = getCurrentFiscalYear(fiscalStartMonth);
+    const categories = await loadReceiptCategories(groupId, year);
+    const categoryNames = categories.map(c => c.name);
+    const [visionResult, history, dictionary] = await Promise.all([
+      getVisionClient().documentTextDetection({ image: { content: imageBuffer } }),
+      loadReceiptHistory(groupId, categoryNames),
+      DictEntry.find({}).select('word category').lean()
+    ]);
+    const textAnnotations = visionResult?.[0]?.textAnnotations || [];
+    const ocrText = textAnnotations[0]?.description || '';
+    if (!ocrText.trim()) {
+      return res.json({ success: false, message: '文字を読み取れませんでした。明るい場所で、レシート全体が入るように撮影してください。' });
     }
 
-    // --- Clean up date and amount for response ---
-    // gptCorrected assignment first
-    let gptCorrected = {
-      storeName: corrected?.storeName,
-      amount: corrected?.amount,
-      date: corrected?.date,
-      tags: corrected?.tags || [],
-      excludedLines: corrected?.excludedLines || [],
-      warnings: corrected?.warnings || []
-    };
-    // Format date to YYYY-MM-DD if it contains slashes
-    if (typeof gptCorrected.date === 'string' && gptCorrected.date.includes('/')) {
-      const [y, m, d] = gptCorrected.date.split('/');
-      if (y && m && d) {
-        gptCorrected.date = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
-      }
-    }
-    // Clean up amount to retain only digits
-    if (typeof gptCorrected.amount === 'string') {
-      gptCorrected.amount = gptCorrected.amount.replace(/[^\d]/g, '');
-    }
-    // --- normalizedTags: 新しい仕様 ---
-    // 正常なタグデータをオブジェクトのまま保持する
-    const checkedItems = filterReceiptItems(gptCorrected.tags, Number(gptCorrected.amount));
-    const normalizedTags = checkedItems.items.map(tag => ({
-      name: tag.name,
-      category: tag.category || '',
-      gptCategory: tag.gptCategory || '',
-      price: Number(tag.price) || 0,
-      confidence: Number(tag.confidence) || 0
-    }));
+    const result = await analyzeReceipt({ textAnnotations, imageBuffer, categories, history, dictionary });
 
-    // correctedが有効なオブジェクトかチェックし、OCRLog保存
-    if (
-      corrected &&
-      corrected.storeName &&
-      typeof corrected.amount === 'string' &&
-      corrected.amount.trim() !== '' &&
-      typeof corrected.date === 'string' &&
-      corrected.date.trim() !== ''
-    ) {
+    try {
       await OCRLog.create({
         content: ocrText,
+        group: mongoose.Types.ObjectId.isValid(String(groupId)) ? groupId : undefined,
         extracted: {
-          storeName: corrected.storeName,
-          amount: corrected.amount,
-          date: corrected.date
+          storeName: result.storeName || '',
+          amount: result.total ? String(result.total) : '',
+          date: result.date || ''
         },
         corrected: {
-          storeName: gptCorrected.storeName,
-          amount: gptCorrected.amount,
-          date: gptCorrected.date,
-          tags: normalizedTags,
-          excludedLines: gptCorrected.excludedLines,
-          warnings: gptCorrected.warnings,
-          itemTotal: checkedItems.itemTotal,
-          difference: checkedItems.difference,
-          isConsistent: checkedItems.isConsistent
+          storeName: result.storeName,
+          amount: result.total ? String(result.total) : '',
+          date: result.date,
+          tags: result.items.map(item => ({ name: item.name, category: item.category, gptCategory: item.categorySource, price: item.price }))
         },
-        createdAt: new Date()
+        analysis: {
+          lines: result.lines,
+          items: result.items,
+          taxMode: result.taxMode,
+          externalTax: result.externalTax,
+          taxSource: result.taxSource,
+          itemTotal: result.itemTotal,
+          total: result.total,
+          difference: result.difference,
+          isConsistent: result.isConsistent,
+          warnings: result.warnings,
+          attempts: result.attempts,
+          elapsedMs: result.elapsedMs
+        }
       });
-    } else {
-      console.warn("⚠️ OCRログに必要な情報が欠けています。保存をスキップします。", {
-        fullText: ocrText,
-        ...corrected
-      });
-      // req.flash('error', 'GPTの1日のトークン制限を超えました。お手数ですが明日再度入力してください');
-      // return res.redirect('/finance/list');
+    } catch (logErr) {
+      console.error('OCRログの保存に失敗:', logErr.message);
     }
-
-    fs.unlink(filePath, () => {}); // 後始末
-
-    // クライアント側でタグを表示させるために tags を HTML へ挿入
-    res.locals.tags = gptCorrected.tags;
-
-    const readableTags = normalizedTags.map(tag => {
-      const name = tag.name || '';
-      const category = tag.category ? `( ${tag.category} )` : '';
-      const price = typeof tag.price === 'number' ? ` - ¥${tag.price}` : '';
-      return `${name}${category}${price}`;
-    });
 
     res.json({
       success: true,
-      storeName: gptCorrected.storeName,
-      amount: gptCorrected.amount,
-      date: gptCorrected.date,
-      tags: normalizedTags,
-      excludedLines: gptCorrected.excludedLines,
-      warnings: checkedItems.isConsistent ? gptCorrected.warnings : [
-        ...gptCorrected.warnings,
-        `明細合計(${checkedItems.itemTotal}円)と支払合計(${checkedItems.total}円)が一致しません。確認してください。`
-      ],
-      itemTotal: checkedItems.itemTotal,
-      difference: checkedItems.difference,
-      isConsistent: checkedItems.isConsistent
+      storeName: result.storeName,
+      date: result.date,
+      amount: result.total,
+      taxMode: result.taxMode,
+      externalTax: result.externalTax,
+      taxBreakdown: result.taxBreakdown,
+      taxSourceLabel: result.taxSourceLabel,
+      items: result.items.map(item => ({
+        name: item.name,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
+        amount: item.amount,
+        discount: item.discount,
+        price: item.price,
+        taxRate: item.taxRate,
+        category: item.category,
+        categorySource: item.categorySource,
+        confidence: item.confidence,
+        note: item.note,
+        source: item.source,
+        isDiscount: Boolean(item.isDiscount)
+      })),
+      itemTotal: result.itemTotal,
+      computedTotal: result.computedTotal,
+      difference: result.difference,
+      isConsistent: result.isConsistent,
+      warnings: result.warnings,
+      lines: result.lines
     });
-
   } catch (err) {
     console.error('❌ OCR処理に失敗:', err);
-    fs.unlink(filePath, () => {});
-    res.status(500).send('OCRに失敗しました');
+    res.status(500).json({ success: false, message: 'レシートの読み取りに失敗しました。時間をおいてもう一度お試しください。' });
   }
 });
+
+// レシートの明細の保存データを検証する（画面から送られた JSON）
+const parseReceiptSubmission = (raw, allowedCategories) => {
+  let data = raw;
+  if (typeof raw === 'string') {
+    try { data = JSON.parse(raw); } catch (e) { data = null; }
+  }
+  if (!data || !Array.isArray(data.items)) return { error: '明細がありません' };
+  const toInt = (v) => Math.round(Number(String(v ?? '').replace(/,/g, '')));
+  const items = [];
+  for (const row of data.items.slice(0, 300)) {
+    const name = String(row?.name || '').trim().slice(0, 100);
+    const category = String(row?.category || '').trim();
+    const price = toInt(row?.price);
+    if (!name && !price) continue;
+    if (!name) return { error: '商品名が空の明細があります' };
+    if (!Number.isFinite(price)) return { error: `「${name}」の金額が数値ではありません` };
+    if (!allowedCategories.has(category)) return { error: `「${name}」の予算項目を選んでください` };
+    const quantity = Number(row?.quantity);
+    const unitPrice = toInt(row?.unitPrice);
+    const discount = Math.abs(toInt(row?.discount)) || 0;
+    items.push({
+      name,
+      category,
+      price,
+      quantity: Number.isFinite(quantity) && quantity > 0 ? quantity : 1,
+      unit_price: Number.isFinite(unitPrice) ? unitPrice : price,
+      discount
+    });
+  }
+  if (items.length === 0) return { error: '明細がありません' };
+  const externalTax = Math.max(0, toInt(data.externalTax) || 0);
+  return { items, externalTax };
+};
 
 //OCR結果を受けて新規登録処理（POST /receipt/create）
 router.post('/receipt/create', isLoggedIn, async (req, res) => {
   try {
-    const userId = req.user._id;
     const groupId = req.session.activeGroupId;
+    if (!groupId) {
+      req.flash('error', 'アクティブなグループが選択されていません');
+      return res.redirect('/group_list');
+    }
+    const { date, storeName, payment_type, amount: receiptAmount, memo } = req.body;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) {
+      req.flash('error', '支払日を入力してください');
+      return res.redirect('/finance/receipt/new');
+    }
+    if (!payment_type || payment_type === 'Please Choice') {
+      req.flash('error', '支払種別を選択してください');
+      return res.redirect('/finance/receipt/new');
+    }
 
-    // 新しい仕様: tags配列を受け取り、categoryでグループ化
-    const {
-      date,
-      cf = '支出',
-      storeName,
-      payment_type,
-      amount: receiptAmount,
-      tags = [],
-      memo
-    } = req.body;
+    const fiscalStartMonth = await getGroupFiscalStartMonth(groupId);
+    const categories = await loadReceiptCategories(groupId, resolveFiscalYearForValue(date, fiscalStartMonth));
+    const currentYearCategories = await loadReceiptCategories(groupId, getCurrentFiscalYear(fiscalStartMonth));
+    const allowed = new Set([...categories, ...currentYearCategories].map(c => c.name));
+    const submission = parseReceiptSubmission(req.body.receiptData, allowed);
+    if (submission.error) {
+      req.flash('error', `保存できません。${submission.error}`);
+      return res.redirect('/finance/receipt/new');
+    }
 
-    // --- Extract month and day from date ---
+    // 合計の検算：明細（値引き後）＋外税 ＝ レシート合計
+    const expectedAmount = Math.round(Number(receiptAmount));
+    const itemTotal = submission.items.reduce((sum, item) => sum + item.price, 0);
+    const computedTotal = itemTotal + submission.externalTax;
+    if (!Number.isFinite(expectedAmount) || expectedAmount <= 0 || expectedAmount !== computedTotal) {
+      req.flash('error', `保存できません。合計金額(${expectedAmount || 0}円)と明細合計＋外税(${computedTotal}円)が一致していません。`);
+      return res.redirect('/finance/receipt/new');
+    }
+
     const jsDate = new Date(date);
     const month = jsDate.getMonth() + 1;
     const day = jsDate.getDate();
 
-    // tagsがJSON文字列の場合はパース
-    let parsedTags = tags;
-    if (typeof tags === 'string') {
-      try {
-        parsedTags = JSON.parse(tags);
-      } catch (e) {
-        parsedTags = [];
-      }
-    }
-    // parsedTagsがオブジェクト1個なら配列化
-    if (parsedTags && !Array.isArray(parsedTags)) {
-      parsedTags = [parsedTags];
-    }
-
-    const expectedAmount = Number(receiptAmount);
-    const submittedItemTotal = (parsedTags || []).reduce((sum, tag) => sum + (Number(tag?.price) || 0), 0);
-    if (!Number.isFinite(expectedAmount) || expectedAmount <= 0 || expectedAmount !== submittedItemTotal) {
-      req.flash('error', `保存できません。合計金額(${expectedAmount || 0}円)と明細合計(${submittedItemTotal}円)が一致していません。`);
-      return res.redirect('/finance/receipt/new');
+    // 予算項目ごとに 1 件の家計簿明細にまとめ、商品はタグとして持たせる
+    const grouped = new Map();
+    submission.items.forEach((item) => {
+      if (!grouped.has(item.category)) grouped.set(item.category, []);
+      grouped.get(item.category).push(item);
+    });
+    if (submission.externalTax > 0) {
+      grouped.set(RECEIPT_TAX_CATEGORY, [
+        ...(grouped.get(RECEIPT_TAX_CATEGORY) || []),
+        { name: RECEIPT_TAX_CATEGORY, category: RECEIPT_TAX_CATEGORY, price: submission.externalTax, quantity: 1, unit_price: submission.externalTax, discount: 0 }
+      ]);
     }
 
-    // カテゴリごとにグループ化
-    const groupedTags = {};
-    for (const tag of parsedTags || []) {
-      const category = tag.category || '未分類';
-      if (!groupedTags[category]) {
-        groupedTags[category] = {
-          category,
-          amount: 0,
-          tags: []
-        };
-      }
-      groupedTags[category].tags.push(tag);
-      groupedTags[category].amount += Number(tag.price || 0);
-    }
-    const tagGroups = Object.values(groupedTags);
+    const now = new Date();
+    const docs = [...grouped.entries()].map(([category, tags]) => ({
+      date,
+      cf: '支出',
+      content: String(storeName || '').trim(),
+      expense_item: category,
+      amount: tags.reduce((sum, tag) => sum + tag.price, 0),
+      payment_type,
+      month,
+      day,
+      user: new mongoose.Types.ObjectId(req.user._id),
+      group: groupId,
+      tags,
+      entry_date: now,
+      memo: memo || ''
+    }));
 
-    // 追加: リクエストボディとtagGroupsのログ
-    // console.log('✅ OCR新規登録リクエスト:', req.body);
-    // console.log('✅ tagGroups:', tagGroups);
-
-    const entries = [];
-
-    for (const group of tagGroups) {
-      const { category, amount, tags = [] } = group;
-
-      // 追加: 各カテゴリ・タグの処理ログ
-      // console.log('➡️ 登録処理: カテゴリ:', category, ' 金額:', amount);
-      // console.log('➡️ 登録処理: タグ:', tags);
-
-      const newFinance = new Finance({
-        date,
-        cf,
-        content: storeName,
-        expense_item: category,
-        amount: Number(amount),
-        payment_type,
-        month,
-        day,
-        user: new mongoose.Types.ObjectId(req.user._id),
-        group: groupId,
-        tags: tags.map(tag => ({
-          name: tag.name,
-          category: tag.category,
-          price: Number(tag.price || 0)
-        })),
-        entry_date: new Date(),
-        memo: memo || ''
-      });
-      // 追加: newFinance準備完了ログ
-      // console.log('✅ newFinance 準備完了:', newFinance);
-      // newFinance.save() を try-catch でラップしてエラー出力
-      entries.push(
-        (async () => {
-          try {
-            return await newFinance.save();
-          } catch (err) {
-            console.error('❌ newFinance保存エラー:', err);
-            throw err;
-          }
-        })()
-      );
-    }
-
-    const results = await Promise.allSettled(entries);
-    // 保存件数をカウント
-    const successCount = results.filter(r => r.status === 'fulfilled').length;
-    if (successCount === 0) {
-      req.flash('error', 'レシート支出の保存に失敗しました。内容を確認してください。');
-      return res.redirect('/finance/receipt/new');
-    }
-    req.flash('success', 'レシート支出が登録されました');
+    await Finance.insertMany(docs);
+    await logAction({ req, action: '登録', target: `レシート（${docs.length}件）` });
+    req.flash('success', `レシートの支出を ${docs.length}件（予算項目ごと）登録しました`);
     res.redirect('/finance/list');
   } catch (err) {
     console.error('レシート保存エラー:', err);
-
-    if (err.code === 'insufficient_quota' || (err.error && err.error.code === 'insufficient_quota')) {
-      req.flash('error', 'GPTの1日のトークン制限を超えました。お手数ですが明日再度入力してください');
-      return res.redirect('/finance/list');
-    }
-
     req.flash('error', 'レシート支出の保存中にエラーが発生しました');
     res.redirect('/finance/receipt/new');
   }

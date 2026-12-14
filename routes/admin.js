@@ -18,6 +18,12 @@ const {
 } = require('../Utils/pageLogRetention');
 const { scheduleCron } = require('../Utils/cronSchedule');
 const Inquiry = require('../models/inquiry');
+const BudgetTemplate = require('../models/budgetTemplate');
+const {
+  BUILTIN_SAMPLE_TEMPLATE,
+  SUGGESTED_CATEGORIES,
+  normalizeTemplateInput
+} = require('../Utils/budgetMaster');
 const Qa = require('../models/qa'); 
 const Planner = require('../models/planner');
 const MessageSetting = require('../models/messageSetting');
@@ -64,6 +70,7 @@ const ADMIN_MENUS = [
   { href: '/admin/inquiries', icon: 'fa-comments', title: 'お問合せ', description: 'お問合せの確認と返信' },
   { href: '/admin/qa', icon: 'fa-circle-question', title: 'Q&A管理', description: 'よくある質問の登録・編集' },
   { href: '/admin/logs', icon: 'fa-wave-square', title: 'ログ管理', description: '利用ログ・アクセス解析・サーバー動作ログ' },
+  { href: '/admin/budget-templates', icon: 'fa-clipboard-list', title: '家計簿テンプレート', description: '予算設定で選べる支出項目のテンプレート' },
   { href: '/admin/ocrs', icon: 'fa-receipt', title: 'OCR結果のログ', description: 'レシート読み取り結果の確認' },
   { href: '/admin/dictionary', icon: 'fa-book', title: 'AI辞書の編集', description: 'カテゴリ分類用の辞書を編集' }
 ];
@@ -100,6 +107,103 @@ router.get('/', isAdmin, async (req, res) => {
 });
 
 // お知らせの一覧表示
+// 家計簿の支出項目テンプレート
+const renderBudgetTemplateForm = (res, { template, isNew, errorMessage = '' }) => res.render('admin/budgetTemplateForm', {
+  template,
+  isNew,
+  errorMessage,
+  suggestedCategories: SUGGESTED_CATEGORIES
+});
+
+router.get('/budget-templates', isAdmin, async (req, res) => {
+  const templates = await BudgetTemplate.find({}).sort({ display_order: 1, createdAt: 1 }).lean();
+  res.render('admin/budgetTemplates', { templates, sample: BUILTIN_SAMPLE_TEMPLATE });
+});
+
+router.get('/budget-templates/new', isAdmin, (req, res) => {
+  const fromSample = req.query.sample === '1';
+  renderBudgetTemplateForm(res, {
+    isNew: true,
+    template: fromSample
+      ? { ...BUILTIN_SAMPLE_TEMPLATE, name: BUILTIN_SAMPLE_TEMPLATE.name.replace('（サンプル）', ''), display_order: 100, published: true }
+      : { name: '', description: '', use_categories: true, items: [], income_items: [], deduction_items: [], saving_items: [], display_order: 100, published: true }
+  });
+});
+
+router.post('/budget-templates', isAdmin, async (req, res) => {
+  const input = normalizeTemplateInput(req.body);
+  if (!input.name || input.items.length === 0) {
+    return renderBudgetTemplateForm(res, { isNew: true, template: input, errorMessage: 'テンプレート名と支出項目を1つ以上入力してください' });
+  }
+  await BudgetTemplate.create({ ...input, updatedBy: req.user._id });
+  await logAction({ req, action: '作成', target: `家計簿テンプレート: ${input.name}` });
+  req.flash('success', `テンプレート「${input.name}」を登録しました`);
+  res.redirect('/admin/budget-templates');
+});
+
+router.get('/budget-templates/:id/edit', isAdmin, async (req, res) => {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.redirect('/admin/budget-templates');
+  const template = await BudgetTemplate.findById(req.params.id).lean();
+  if (!template) {
+    req.flash('error', 'テンプレートが見つかりません');
+    return res.redirect('/admin/budget-templates');
+  }
+  ['items', 'income_items', 'deduction_items', 'saving_items'].forEach((key) => {
+    template[key] = [...(template[key] || [])].sort((a, b) => a.display_order - b.display_order);
+  });
+  renderBudgetTemplateForm(res, { isNew: false, template });
+});
+
+router.put('/budget-templates/:id', isAdmin, async (req, res) => {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.redirect('/admin/budget-templates');
+  const input = normalizeTemplateInput(req.body);
+  if (!input.name || input.items.length === 0) {
+    return renderBudgetTemplateForm(res, { isNew: false, template: { ...input, _id: req.params.id }, errorMessage: 'テンプレート名と支出項目を1つ以上入力してください' });
+  }
+  const updated = await BudgetTemplate.findByIdAndUpdate(req.params.id, { ...input, updatedBy: req.user._id });
+  if (!updated) {
+    req.flash('error', 'テンプレートが見つかりません');
+    return res.redirect('/admin/budget-templates');
+  }
+  await logAction({ req, action: '更新', target: `家計簿テンプレート: ${input.name}` });
+  req.flash('success', `テンプレート「${input.name}」を更新しました`);
+  res.redirect('/admin/budget-templates');
+});
+
+router.post('/budget-templates/:id/duplicate', isAdmin, async (req, res) => {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.redirect('/admin/budget-templates');
+  const source = await BudgetTemplate.findById(req.params.id).lean();
+  if (!source) {
+    req.flash('error', 'テンプレートが見つかりません');
+    return res.redirect('/admin/budget-templates');
+  }
+  const copy = await BudgetTemplate.create({
+    name: `${source.name}（コピー）`.slice(0, 60),
+    description: source.description,
+    use_categories: source.use_categories,
+    items: source.items,
+    income_items: source.income_items || [],
+    deduction_items: source.deduction_items || [],
+    saving_items: source.saving_items || [],
+    display_order: source.display_order,
+    published: false,
+    updatedBy: req.user._id
+  });
+  req.flash('success', 'テンプレートを複製しました（非公開で作成しています）');
+  res.redirect(`/admin/budget-templates/${copy._id}/edit`);
+});
+
+router.post('/budget-templates/:id/delete', isAdmin, async (req, res) => {
+  if (mongoose.Types.ObjectId.isValid(req.params.id)) {
+    const removed = await BudgetTemplate.findByIdAndDelete(req.params.id);
+    if (removed) {
+      await logAction({ req, action: '削除', target: `家計簿テンプレート: ${removed.name}` });
+      req.flash('success', `テンプレート「${removed.name}」を削除しました`);
+    }
+  }
+  res.redirect('/admin/budget-templates');
+});
+
 router.get('/info', isAdmin, async (req, res) => {
   await Info.updateMany(
     { $or: [{ mail_delivery: { $exists: false } }, { mail_delivery: null }] },

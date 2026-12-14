@@ -1,0 +1,199 @@
+<% layout('layouts/boilerplate') %>
+<link rel="stylesheet" href="/css/finance-notice-board.css">
+<style>
+  .budget-start-grid { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  @media (max-width: 767.98px) { .budget-start-grid { grid-template-columns: 1fr; } }
+  .budget-start-card { border: 1px solid #d9e3dd; border-radius: 10px; padding: 18px; background: #fff; display: flex; flex-direction: column; }
+  .budget-start-card h6 { font-weight: 700; }
+  .budget-start-card .budget-start-items { font-size: .8rem; color: #67796f; max-height: 12rem; overflow: auto; }
+  .budget-start-card.is-template { border-color: #fde68a; background: #fffbeb; }
+  .budget-locked-list { font-size: .9rem; }
+</style>
+
+<div class="finance-notice-board notice-budget-page">
+  <div class="notice-heading d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+    <div class="fw-bold">
+      <i class="fa-solid fa-list-check"></i>
+      <%= year %>年度 予算項目の設定（<%= groupName %> 共通）
+    </div>
+    <a href="/finance/budget?year=<%= encodeURIComponent(year) %>" class="btn btn-outline-secondary btn-sm">戻る</a>
+  </div>
+
+  <div class="notice-setting-panel">
+    <% if (mode === 'locked') { %>
+      <%# 運用中の年度：項目は見るだけ %>
+      <div class="alert alert-secondary py-2 small">
+        <i class="fa-solid fa-lock"></i>
+        <%= year %>年度はすでに家計簿の明細が登録されている（運用中の）年度です。予算項目の見直しは、原則として次年度の予算設定で行ってください。
+        各メンバーの予算額は「メンバー個人予算設定」から変更できます。
+      </div>
+      <% const lockedSections = [['支出項目', master.items, master.use_categories], ['収入項目', master.income_items, false], ['控除項目', master.deduction_items, false], ['貯蓄項目', master.saving_items, false]]; %>
+      <% lockedSections.forEach(([title, rows, withCategory]) => { %>
+        <div class="fw-bold mt-3 mb-1"><%= title %></div>
+        <% if (rows.length === 0) { %>
+          <div class="small text-muted">登録なし</div>
+        <% } else { %>
+          <table class="table table-sm budget-locked-list mb-2">
+            <tbody>
+              <% rows.forEach((row) => { %>
+                <tr>
+                  <% if (withCategory) { %><td class="text-muted" style="width: 8rem;"><%= row.category %></td><% } %>
+                  <td style="width: 12rem;"><%= row.item %></td>
+                  <td class="small text-muted"><%= row.description %></td>
+                </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        <% } %>
+      <% }) %>
+      <div class="mt-3 d-flex flex-wrap gap-2">
+        <a href="/finance/budget/expense-items?year=<%= Number(year) + 1 %>" class="btn btn-primary btn-sm"><%= Number(year) + 1 %>年度の予算項目を設定する</a>
+        <a href="/finance/budget/expense-items?year=<%= encodeURIComponent(year) %>&operate=1" class="btn btn-outline-danger btn-sm" data-operate-link>年度途中に項目を修正する</a>
+      </div>
+      <script>
+        document.querySelector('[data-operate-link]').addEventListener('click', (event) => {
+          const message = '<%= year %>年度は運用中です。\n\n年度途中にできるのは「項目の追加」と「項目名の変更」です（明細で使っている項目は削除できません）。\n項目名を変えると、この年度に登録済みの明細・定期入力なども新しい名前に変わります。\n\n修正画面を開きますか？';
+          if (!confirm(message)) event.preventDefault();
+        });
+      </script>
+
+    <% } else if (mode === 'choose') { %>
+      <%# 新規・次年度：始め方を選ぶ %>
+      <p class="mb-3">
+        <%= year %>年度の予算項目（支出・収入・控除・貯蓄）の始め方を選んでください。選んだあとで、項目の追加・削除・並べ替えができます。
+      </p>
+      <div class="budget-start-grid">
+        <div class="budget-start-card">
+          <h6><i class="fa-solid fa-clock-rotate-left"></i> 前年度の項目を引き継ぐ</h6>
+          <% if (previousMaster) { %>
+            <div class="small mb-2"><%= previousMaster.year %>年度の項目をそのまま使います（支出 <%= previousMaster.items.length %>件・収入 <%= previousMaster.income_items.length %>件・控除 <%= previousMaster.deduction_items.length %>件・貯蓄 <%= previousMaster.saving_items.length %>件）。</div>
+            <div class="budget-start-items mb-3">
+              <div><strong>支出</strong>：<%= previousMaster.items.map(r => r.item).join('、') %></div>
+              <% if (previousMaster.income_items.length) { %><div><strong>収入</strong>：<%= previousMaster.income_items.map(r => r.item).join('、') %></div><% } %>
+              <% if (previousMaster.deduction_items.length) { %><div><strong>控除</strong>：<%= previousMaster.deduction_items.map(r => r.item).join('、') %></div><% } %>
+              <% if (previousMaster.saving_items.length) { %><div><strong>貯蓄</strong>：<%= previousMaster.saving_items.map(r => r.item).join('、') %></div><% } %>
+            </div>
+            <a href="/finance/budget/expense-items?year=<%= encodeURIComponent(year) %>&start=previous" class="btn btn-primary btn-sm mt-auto align-self-start">前年度から引き継ぐ</a>
+          <% } else { %>
+            <div class="small text-muted">前年度（<%= Number(year) - 1 %>年度）の予算項目がないため選べません。</div>
+          <% } %>
+        </div>
+        <div class="budget-start-card is-template">
+          <h6><i class="fa-regular fa-lightbulb"></i> テンプレートの項目を取り込む</h6>
+          <div class="small mb-2">項目を自分で考えるのが難しい場合は、用意されたテンプレートから選べます。</div>
+          <form action="/finance/budget/expense-items" method="GET" class="mt-auto">
+            <input type="hidden" name="year" value="<%= year %>">
+            <input type="hidden" name="start" value="template">
+            <% templateOptions.forEach((template, index) => { %>
+              <div class="form-check mb-2">
+                <input class="form-check-input" type="radio" name="template" id="startTemplate<%= index %>" value="<%= template.id %>" <%= index === 0 ? 'checked' : '' %>>
+                <label class="form-check-label" for="startTemplate<%= index %>">
+                  <strong><%= template.name %></strong>
+                  <span class="small text-muted d-block">
+                    <%= template.description %>
+                    （支出 <%= template.items.length %>件<% if (template.income_items.length) { %>・収入 <%= template.income_items.length %>件<% } %><% if (template.deduction_items.length) { %>・控除 <%= template.deduction_items.length %>件<% } %><% if ((template.saving_items || []).length) { %>・貯蓄 <%= template.saving_items.length %>件<% } %>）
+                  </span>
+                </label>
+              </div>
+            <% }) %>
+            <button type="submit" class="btn btn-warning btn-sm">テンプレートを取り込む</button>
+          </form>
+        </div>
+      </div>
+
+    <% } else { %>
+      <%# 編集（新規・次年度、または運用中の年度途中の修正） %>
+      <% const operating = mode === 'operate'; %>
+      <% if (operating) { %>
+        <div class="alert alert-danger small">
+          <div class="fw-bold mb-1"><i class="fa-solid fa-triangle-exclamation"></i> <%= year %>年度の年度途中の修正</div>
+          <ul class="mb-0 ps-3">
+            <li>できること：項目の<strong>追加</strong>、項目名の<strong>変更</strong>、並べ替え、説明・上位カテゴリーの変更。</li>
+            <li>項目名を変えると、この年度に登録済みの<strong>明細・レシートの明細・定期入力・予算到達メールの記録・上位カテゴリー設定</strong>も新しい名前に変わります（ほかの年度の明細は変わりません）。</li>
+            <li>この年度の明細で使っている項目は<strong>削除できません</strong>。使わなくなった項目は、メンバーの予算額を0円にしてください。</li>
+            <li>既存の項目と同じ名前への変更（項目の統合）はできません。</li>
+          </ul>
+        </div>
+      <% } %>
+      <% if (master.source === 'previous') { %>
+        <div class="alert alert-info py-2 small"><%= master.year %>年度の項目を読み込みました。必要に応じて直してから保存してください。</div>
+      <% } else if (master.source === 'template') { %>
+        <div class="alert alert-warning py-2 small">テンプレート「<%= master.template_name %>」を読み込みました。必要に応じて直してから保存してください。</div>
+      <% } else if (master.source === 'legacy') { %>
+        <div class="alert alert-info py-2 small">この年度のこれまでの予算から項目を読み込みました。保存すると、この年度の予算項目として確定します。</div>
+      <% } %>
+      <% if (currentSaved && (master.source === 'previous' || master.source === 'template')) { %>
+        <div class="alert alert-danger py-2 small">保存すると、この年度に設定済みの項目は置き換わり、なくなった項目のメンバーの予算額は消えます。</div>
+      <% } %>
+      <p class="small mb-2">
+        ここで登録した項目はグループのメンバー全員に共通です。メンバーはそれぞれの予算設定で、使う項目にチェックを入れて予算額を決めます。
+        <% if (!operating) { %><strong>この年度の明細を登録し始めると、項目の見直しは原則できなくなります。</strong><% } %>
+      </p>
+      <% if (!operating) { %>
+        <div class="mb-3 small">
+          <a href="/finance/budget/expense-items?year=<%= encodeURIComponent(year) %>&restart=1">前年度の項目・テンプレートから選び直す</a>
+        </div>
+      <% } %>
+
+      <form action="/finance/budget/expense-items" method="POST" id="expenseItemsForm">
+        <input type="hidden" name="year" value="<%= year %>">
+        <input type="hidden" name="template_name" value="<%= master.source === 'template' ? master.template_name : '' %>" data-template-name>
+
+        <%- include('../partials/budgetMasterEditor', {
+          expenseItems: master.items,
+          incomeItems: master.income_items,
+          deductionItems: master.deduction_items,
+          savingItems: master.saving_items,
+          useCategories: master.use_categories,
+          suggestedCategories,
+          templateOptions: [],
+          trackOriginals: operating || master.saved || master.source === 'legacy'
+        }) %>
+
+        <ul class="small text-muted mt-3 mb-0 ps-3">
+          <li>項目名を変えると、メンバーの予算額はそのまま引き継がれます。</li>
+          <li>追加した項目は、すでに予算を設定しているメンバーに 0 円で追加されます。削除した項目はメンバーの予算からも外れます。</li>
+          <li>上位カテゴリーを使う場合、支出区分の上位カテゴリー設定はこの内容で自動的に作られます。</li>
+        </ul>
+
+        <hr>
+        <% if (operating) { %>
+          <div class="form-check mb-3">
+            <input class="form-check-input" type="checkbox" name="confirm_operating" value="on" id="confirmOperating" required>
+            <label class="form-check-label" for="confirmOperating">
+              年度途中の修正であること、項目名を変えると<%= year %>年度に登録済みの明細の項目名も変わることを確認しました
+            </label>
+          </div>
+        <% } %>
+        <div class="text-center">
+          <button type="submit" class="btn <%= operating ? 'btn-danger' : 'notice-primary-button' %>"><%= operating ? '年度途中の修正を保存' : '保存' %></button>
+          <% if (operating) { %><a href="/finance/budget/expense-items?year=<%= encodeURIComponent(year) %>" class="btn btn-outline-secondary ms-2">やめる</a><% } %>
+        </div>
+      </form>
+      <% if (operating) { %>
+        <script>
+          // 保存前に、名前を変える項目と追加する項目を一覧で再確認する
+          document.getElementById('expenseItemsForm').addEventListener('submit', (event) => {
+            const renamed = [];
+            const added = [];
+            document.querySelectorAll('#expenseItemsForm [data-bm-row]').forEach((tr) => {
+              const name = tr.querySelector('input[name$="[item]"]')?.value.trim();
+              const original = tr.querySelector('[data-bm-original]')?.value;
+              if (!name) return;
+              if (!original) added.push(name);
+              else if (original !== name) renamed.push(`${original} → ${name}`);
+            });
+            if (renamed.length === 0 && added.length === 0) return;
+            const lines = [];
+            if (renamed.length) lines.push(`【名前の変更】（登録済みの明細も変わります）\n${renamed.join('\n')}`);
+            if (added.length) lines.push(`【追加】\n${added.join('、')}`);
+            if (!confirm(`<%= year %>年度の予算項目を次のように修正します。\n\n${lines.join('\n\n')}\n\nよろしいですか？`)) {
+              event.preventDefault();
+              event.stopImmediatePropagation();
+            }
+          }, true);
+        </script>
+      <% } %>
+    <% } %>
+  </div>
+</div>

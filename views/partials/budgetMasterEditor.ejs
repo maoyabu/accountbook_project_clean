@@ -1,0 +1,248 @@
+<%#
+  予算項目の編集表（グループの予算項目設定・管理者のテンプレート編集で共用）
+  expenseItems:   [{ category, item, description }]   支出（上位カテゴリーを使える）
+  incomeItems:    [{ item, description }]             収入
+  deductionItems: [{ item, description }]             控除
+  savingItems:    [{ item, description }]             貯蓄
+  useCategories: boolean
+  suggestedCategories: string[]
+  templateOptions: [{ id, name, description, use_categories, items, income_items, deduction_items }]（任意。あればテンプレート読み込み欄を出す）
+  trackOriginals: true なら各行に元の項目名を持たせ、削除する項目を保存前に確認する（グループの予算項目設定用）
+%>
+<%
+  const editorTemplates = (typeof templateOptions !== 'undefined' && Array.isArray(templateOptions)) ? templateOptions : [];
+  const editorTracksOriginals = typeof trackOriginals !== 'undefined' && trackOriginals === true;
+  const editorSections = [
+    { key: 'expense', prefix: 'items', title: '支出項目', cf: '支出', rows: (typeof expenseItems !== 'undefined' && expenseItems) || [], categories: true },
+    { key: 'income', prefix: 'incomeItems', title: '収入項目', cf: '収入', rows: (typeof incomeItems !== 'undefined' && incomeItems) || [], categories: false },
+    { key: 'deduction', prefix: 'deduItems', title: '控除項目', cf: '控除', rows: (typeof deductionItems !== 'undefined' && deductionItems) || [], categories: false },
+    { key: 'saving', prefix: 'savingItems', title: '貯蓄項目', cf: '貯蓄', rows: (typeof savingItems !== 'undefined' && savingItems) || [], categories: false }
+  ];
+%>
+<style>
+  .bm-editor .bm-table td { vertical-align: middle; }
+  .bm-editor .bm-col-order { width: 3.5rem; }
+  .bm-editor .bm-col-category { width: 9rem; }
+  .bm-editor .bm-col-item { width: 13rem; }
+  .bm-editor .bm-col-actions { width: 7.5rem; white-space: nowrap; }
+  .bm-editor .bm-section.is-flat .bm-col-category { display: none; }
+  .bm-editor .bm-template { border: 1px solid #fde68a; background: #fffbeb; border-radius: 8px; padding: 12px; }
+  .bm-editor .bm-template-items { max-height: 14rem; overflow-y: auto; }
+  .bm-editor .bm-section-title { font-weight: 700; border-left: 4px solid #a55c32; padding-left: 8px; margin: 1.25rem 0 .5rem; }
+  .bm-editor .bm-section[data-bm-section="income"] .bm-section-title { border-color: #36816a; }
+  .bm-editor .bm-section[data-bm-section="deduction"] .bm-section-title { border-color: #798aa0; }
+  .bm-editor .bm-section[data-bm-section="saving"] .bm-section-title { border-color: #686fbd; }
+  @media (max-width: 767.98px) {
+    .bm-editor .bm-col-item, .bm-editor .bm-col-category { width: auto; min-width: 7rem; }
+  }
+</style>
+
+<div class="bm-editor" data-bm-editor <%= editorTracksOriginals ? 'data-bm-track-originals' : '' %>>
+  <% if (editorTemplates.length > 0) { %>
+    <div class="bm-template mb-3">
+      <div class="fw-bold mb-1"><i class="fa-regular fa-lightbulb"></i> テンプレートから読み込む</div>
+      <div class="small text-muted mb-2">読み込むと、テンプレートに含まれる区分（支出・収入・控除・貯蓄）の表が置き換わります。保存するまで反映されません。</div>
+      <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+        <select class="form-select form-select-sm" style="max-width: 22rem;" data-bm-template-select aria-label="テンプレート">
+          <% editorTemplates.forEach((template) => { %>
+            <option value="<%= template.id %>"><%= template.name %></option>
+          <% }) %>
+        </select>
+        <button type="button" class="btn btn-sm btn-warning" data-bm-template-apply>この内容を読み込む</button>
+      </div>
+      <div class="small" data-bm-template-preview></div>
+    </div>
+  <% } %>
+
+  <datalist id="bmCategoryList">
+    <% (suggestedCategories || []).forEach((name) => { %><option value="<%= name %>"></option><% }) %>
+  </datalist>
+
+  <% editorSections.forEach((section) => { %>
+    <section class="bm-section <%= section.categories && !useCategories ? 'is-flat' : '' %>" data-bm-section="<%= section.key %>" data-prefix="<%= section.prefix %>">
+      <div class="bm-section-title"><%= section.title %></div>
+      <% if (section.categories) { %>
+        <div class="form-check form-switch mb-2">
+          <input class="form-check-input" type="checkbox" role="switch" id="bmUseCategories" name="use_categories" value="on" data-bm-use-categories <%= useCategories ? 'checked' : '' %>>
+          <label class="form-check-label" for="bmUseCategories">上位カテゴリー（固定費・変動費など）を使う</label>
+        </div>
+      <% } %>
+      <div class="table-responsive">
+        <table class="table table-sm bm-table mb-2">
+          <thead>
+            <tr>
+              <th class="bm-col-order">順</th>
+              <% if (section.categories) { %><th class="bm-col-category">上位カテゴリー</th><% } %>
+              <th class="bm-col-item"><%= section.title.replace('項目', '') %>の項目</th>
+              <th>説明</th>
+              <th class="bm-col-actions">操作</th>
+            </tr>
+          </thead>
+          <tbody data-bm-rows>
+            <% section.rows.forEach((row, index) => { %>
+              <tr data-bm-row>
+                <td class="bm-col-order text-muted" data-bm-order><%= index + 1 %></td>
+                <% if (section.categories) { %>
+                  <td class="bm-col-category"><input type="text" class="form-control form-control-sm" name="<%= section.prefix %>[<%= index %>][category]" value="<%= row.category || '' %>" list="bmCategoryList" maxlength="40" aria-label="上位カテゴリー"></td>
+                <% } %>
+                <td class="bm-col-item">
+                  <input type="text" class="form-control form-control-sm" name="<%= section.prefix %>[<%= index %>][item]" value="<%= row.item %>" maxlength="40" required aria-label="<%= section.title %>">
+                  <% if (editorTracksOriginals) { %><input type="hidden" name="<%= section.prefix %>[<%= index %>][original]" value="<%= row.item %>" data-bm-original><% } %>
+                </td>
+                <td><input type="text" class="form-control form-control-sm" name="<%= section.prefix %>[<%= index %>][description]" value="<%= row.description || '' %>" maxlength="200" aria-label="説明"></td>
+                <td class="bm-col-actions">
+                  <button type="button" class="btn btn-outline-secondary btn-sm" data-bm-move="-1" title="上へ" aria-label="上へ"><i class="fa-solid fa-arrow-up"></i></button>
+                  <button type="button" class="btn btn-outline-secondary btn-sm" data-bm-move="1" title="下へ" aria-label="下へ"><i class="fa-solid fa-arrow-down"></i></button>
+                  <button type="button" class="btn btn-outline-danger btn-sm" data-bm-remove title="削除" aria-label="削除"><i class="fas fa-trash-alt"></i></button>
+                </td>
+              </tr>
+            <% }) %>
+          </tbody>
+        </table>
+      </div>
+      <button type="button" class="btn btn-secondary btn-sm" data-bm-add>＋<%= section.title.replace('項目', '') %>の項目を追加</button>
+    </section>
+  <% }) %>
+</div>
+
+<script>
+(() => {
+  const editor = document.currentScript.previousElementSibling;
+  if (!editor || !editor.matches('[data-bm-editor]')) return;
+  const templates = <%- JSON.stringify(editorTemplates).replace(/</g, '\\u003c') %>;
+  const sections = Array.from(editor.querySelectorAll('[data-bm-section]'));
+  const sectionOf = (key) => sections.find(s => s.dataset.bmSection === key);
+  const useCategories = editor.querySelector('[data-bm-use-categories]');
+  const initialOriginals = Array.from(editor.querySelectorAll('[data-bm-original]')).map(input => input.value);
+
+  const escapeHtml = (value) => String(value ?? '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+  const renumber = (section) => {
+    const prefix = section.dataset.prefix;
+    const pattern = new RegExp(`^${prefix}\\[\\d+\\]`);
+    Array.from(section.querySelector('[data-bm-rows]').children).forEach((tr, index) => {
+      tr.querySelector('[data-bm-order]').textContent = index + 1;
+      tr.querySelectorAll('input[name]').forEach((input) => {
+        input.name = input.name.replace(pattern, `${prefix}[${index}]`);
+      });
+    });
+  };
+
+  const buildRow = (section, row = {}) => {
+    const prefix = section.dataset.prefix;
+    const hasCategory = section.dataset.bmSection === 'expense';
+    const tr = document.createElement('tr');
+    tr.setAttribute('data-bm-row', '');
+    tr.innerHTML = `
+      <td class="bm-col-order text-muted" data-bm-order></td>
+      ${hasCategory ? `<td class="bm-col-category"><input type="text" class="form-control form-control-sm" name="${prefix}[0][category]" value="${escapeHtml(row.category)}" list="bmCategoryList" maxlength="40" aria-label="上位カテゴリー"></td>` : ''}
+      <td class="bm-col-item"><input type="text" class="form-control form-control-sm" name="${prefix}[0][item]" value="${escapeHtml(row.item)}" maxlength="40" required aria-label="項目"></td>
+      <td><input type="text" class="form-control form-control-sm" name="${prefix}[0][description]" value="${escapeHtml(row.description)}" maxlength="200" aria-label="説明"></td>
+      <td class="bm-col-actions">
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-bm-move="-1" title="上へ" aria-label="上へ"><i class="fa-solid fa-arrow-up"></i></button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-bm-move="1" title="下へ" aria-label="下へ"><i class="fa-solid fa-arrow-down"></i></button>
+        <button type="button" class="btn btn-outline-danger btn-sm" data-bm-remove title="削除" aria-label="削除"><i class="fas fa-trash-alt"></i></button>
+      </td>`;
+    return tr;
+  };
+
+  const setUseCategories = (on) => {
+    if (!useCategories) return;
+    useCategories.checked = on;
+    sectionOf('expense')?.classList.toggle('is-flat', !on);
+  };
+  useCategories?.addEventListener('change', () => setUseCategories(useCategories.checked));
+
+  sections.forEach((section) => {
+    const tbody = section.querySelector('[data-bm-rows]');
+    section.querySelector('[data-bm-add]').addEventListener('click', () => {
+      const last = tbody.lastElementChild;
+      const category = last?.querySelector('input[name$="[category]"]')?.value || '';
+      const tr = buildRow(section, { category });
+      tbody.appendChild(tr);
+      renumber(section);
+      tr.querySelector('input[name$="[item]"]').focus();
+    });
+    tbody.addEventListener('click', (event) => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      const tr = button.closest('tr');
+      if (button.hasAttribute('data-bm-remove')) tr.remove();
+      else if (button.dataset.bmMove === '-1' && tr.previousElementSibling) tbody.insertBefore(tr, tr.previousElementSibling);
+      else if (button.dataset.bmMove === '1' && tr.nextElementSibling) tbody.insertBefore(tr.nextElementSibling, tr);
+      renumber(section);
+    });
+    renumber(section);
+  });
+
+  // 元からあった項目のうち、表から消えたもの（名前の変更は含まない）
+  const form = editor.closest('form');
+  if (form && editor.hasAttribute('data-bm-track-originals')) {
+    form.addEventListener('submit', (event) => {
+      const present = new Set(Array.from(editor.querySelectorAll('[data-bm-original]')).map(input => input.value));
+      const removed = initialOriginals.filter(name => !present.has(name));
+      if (removed.length === 0) return;
+      const message = `次の項目を削除します。メンバーの予算からも外れます。\n\n${removed.join('、')}\n\nよろしいですか？`;
+      if (!confirm(message)) event.preventDefault();
+    });
+  }
+
+  // テンプレート
+  const select = editor.querySelector('[data-bm-template-select]');
+  const preview = editor.querySelector('[data-bm-template-preview]');
+  const findTemplate = () => templates.find(t => t.id === select?.value);
+  const lists = (template) => [
+    ['expense', '支出', template.items || []],
+    ['income', '収入', template.income_items || []],
+    ['deduction', '控除', template.deduction_items || []],
+    ['saving', '貯蓄', template.saving_items || []]
+  ];
+  const showPreview = () => {
+    const template = findTemplate();
+    if (!template || !preview) return;
+    const blocks = [];
+    lists(template).forEach(([key, label, rows]) => {
+      if (rows.length === 0) return;
+      if (key === 'expense' && template.use_categories) {
+        const groups = new Map();
+        rows.forEach((row) => {
+          const name = row.category || 'その他';
+          if (!groups.has(name)) groups.set(name, []);
+          groups.get(name).push(row.item);
+        });
+        groups.forEach((names, category) => blocks.push(`<div><strong>${label}・${escapeHtml(category)}</strong>：${names.map(escapeHtml).join('、')}</div>`));
+      } else {
+        blocks.push(`<div><strong>${label}</strong>：${rows.map(r => escapeHtml(r.item)).join('、')}</div>`);
+      }
+    });
+    preview.innerHTML = `${template.description ? `<div class="text-muted mb-1">${escapeHtml(template.description)}</div>` : ''}<div class="bm-template-items">${blocks.join('')}</div>`;
+  };
+  const applyTemplate = (template, { confirmReplace = true } = {}) => {
+    const targets = lists(template).filter(([, , rows]) => rows.length > 0);
+    const hasRows = targets.some(([key]) => sectionOf(key)?.querySelector('[data-bm-rows]').children.length > 0);
+    if (confirmReplace && hasRows && !confirm(`「${template.name}」の内容で、${targets.map(([, label]) => label).join('・')}の表を置き換えます。よろしいですか？`)) return false;
+    targets.forEach(([key, , rows]) => {
+      const section = sectionOf(key);
+      if (!section) return;
+      const tbody = section.querySelector('[data-bm-rows]');
+      tbody.innerHTML = '';
+      rows.forEach(row => tbody.appendChild(buildRow(section, row)));
+      renumber(section);
+    });
+    if (template.items?.length) setUseCategories(template.use_categories);
+    editor.dispatchEvent(new CustomEvent('bm:template-applied', { bubbles: true, detail: { name: template.name } }));
+    return true;
+  };
+  editor.bmApplyTemplate = applyTemplate;
+  if (select) {
+    select.addEventListener('change', showPreview);
+    showPreview();
+    editor.querySelector('[data-bm-template-apply]').addEventListener('click', () => {
+      const template = findTemplate();
+      if (template) applyTemplate(template);
+    });
+  }
+})();
+</script>

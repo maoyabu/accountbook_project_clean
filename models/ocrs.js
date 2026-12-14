@@ -5,10 +5,11 @@ const ocrLogSchema = new mongoose.Schema({
     type: String,
     required: true
   },
+  // 読み取りに失敗したレシートこそ原因調査に必要なので、空でも保存できるようにしている
   extracted: {
-    storeName: { type: String, required: true },
-    amount: { type: String, required: true },
-    date: { type: String, required: true }
+    storeName: { type: String, default: '' },
+    amount: { type: String, default: '' },
+    date: { type: String, default: '' }
   },
   corrected: {
     storeName: { type: String },
@@ -20,6 +21,14 @@ const ocrLogSchema = new mongoose.Schema({
       gptCategory: { type: String }, // GPTが返した元のカテゴリ
       price: { type: Number }
     }]
+  },
+  // 読み取りの詳細（行・検算結果・AI の試行など）。精度の調査用
+  analysis: {
+    type: mongoose.Schema.Types.Mixed
+  },
+  group: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Group'
   },
   createdAt: {
     type: Date,

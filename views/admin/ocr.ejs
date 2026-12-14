@@ -27,6 +27,19 @@
               店舗名: <%= log.corrected.storeName || '-' %><br>
               金額: <%= log.corrected.amount || '-' %><br>
               日付: <%= log.corrected.date || '-' %>
+              <% if (log.analysis) { %>
+                <br>
+                <% if (log.analysis.isConsistent) { %>
+                  <span class="badge bg-success">合計一致</span>
+                <% } else { %>
+                  <span class="badge bg-danger">差額 <%= log.analysis.difference ?? '?' %>円</span>
+                <% } %>
+                <span class="small text-muted">
+                  明細<%= (log.analysis.items || []).length %>件・外税<%= log.analysis.externalTax || 0 %>円
+                  ・<%= (log.analysis.attempts || []).map(a => a.model).join('→') %>
+                  <% if (log.analysis.elapsedMs) { %>・<%= Math.round(log.analysis.elapsedMs / 100) / 10 %>秒<% } %>
+                </span>
+              <% } %>
             <% } else { %>
               (補正データなし)
             <% } %>
@@ -50,7 +63,7 @@
             <% } %>
           </td>
           <td>
-            <button type="button" class="btn btn-link p-0" data-bs-toggle="modal" data-bs-target="#ocrModal" data-log='<%- JSON.stringify(log) %>'>
+            <button type="button" class="btn btn-link p-0" data-bs-toggle="modal" data-bs-target="#ocrModal" data-log="<%= JSON.stringify(log) %>">
               <%= log.content.split('\n')[0] %>...
             </button>
           </td>

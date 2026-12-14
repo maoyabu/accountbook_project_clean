@@ -1,0 +1,59 @@
+<% layout('layouts/boilerplate') %>
+<%- include('../partials/adminBreadcrumb', { items: [{ label: '家計簿テンプレート' }] }) %>
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+  <h3 class="mb-0">家計簿テンプレート</h3>
+  <div class="d-flex gap-2">
+    <a href="/admin/budget-templates/new?sample=1" class="btn btn-outline-secondary btn-sm">サンプルから作成</a>
+    <a href="/admin/budget-templates/new" class="btn btn-primary btn-sm">＋新規作成</a>
+  </div>
+</div>
+<p class="small text-muted">
+  利用者が家計簿の「予算項目の設定」（新規・次年度）で取り込めるテンプレートです。支出・収入・控除・貯蓄の項目を登録できます。公開中のものだけが表示順に並びます。
+  公開中のテンプレートが1つもないときは、組み込みのサンプル「<%= sample.name %>」を表示します。
+</p>
+
+<% if (templates.length === 0) { %>
+  <div class="alert alert-light border">まだテンプレートがありません。「サンプルから作成」で、固定費・変動費・特別費のサンプルを元に作れます。</div>
+<% } else { %>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle">
+      <thead>
+        <tr>
+          <th style="width: 4rem;">表示順</th>
+          <th>テンプレート名</th>
+          <th>上位カテゴリー</th>
+          <th class="text-end text-nowrap">支出/収入/控除/貯蓄</th>
+          <th>状態</th>
+          <th>更新日</th>
+          <th style="width: 13rem;">操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% templates.forEach((template) => { %>
+          <% const categories = template.use_categories ? Array.from(new Set((template.items || []).map(row => row.category || 'その他'))) : []; %>
+          <tr>
+            <td><%= template.display_order %></td>
+            <td>
+              <div class="fw-bold"><%= template.name %></div>
+              <% if (template.description) { %><div class="small text-muted"><%= template.description %></div><% } %>
+            </td>
+            <td class="small"><%= template.use_categories ? categories.join('・') : '使わない' %></td>
+            <td class="text-end text-nowrap"><%= (template.items || []).length %> / <%= (template.income_items || []).length %> / <%= (template.deduction_items || []).length %> / <%= (template.saving_items || []).length %></td>
+            <td><% if (template.published) { %><span class="badge bg-success">公開</span><% } else { %><span class="badge bg-secondary">非公開</span><% } %></td>
+            <td class="small text-nowrap"><%= template.updatedAt ? new Date(template.updatedAt).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo' }) : '' %></td>
+            <td class="text-nowrap">
+              <a href="/admin/budget-templates/<%= template._id %>/edit" class="btn btn-outline-primary btn-sm">編集</a>
+              <form action="/admin/budget-templates/<%= template._id %>/duplicate" method="POST" class="d-inline">
+                <button type="submit" class="btn btn-outline-secondary btn-sm">複製</button>
+              </form>
+              <form action="/admin/budget-templates/<%= template._id %>/delete" method="POST" class="d-inline" onsubmit="return confirm('「<%= template.name.replace(/'/g, '') %>」を削除しますか？（利用者がすでに読み込んだ内容は消えません）');">
+                <button type="submit" class="btn btn-outline-danger btn-sm">削除</button>
+              </form>
+            </td>
+          </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+<% } %>

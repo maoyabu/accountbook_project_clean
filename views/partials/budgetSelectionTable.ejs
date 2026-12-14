@@ -1,0 +1,70 @@
+<%#
+  個人の予算画面：グループ共通の項目から使う項目を選び、予算額を入れる表
+  prefix: 'items' | 'incomeItems' | 'deduItems'
+  keyField: 'expense_item' | 'item'
+  title, cf: 見出しと色分け
+  rows: buildPersonalSelectionRows の結果
+  useCategories: 上位カテゴリーの見出しを出すか（支出のみ）
+  locked: 運用中の年度。チェックは出さず、予算額だけ変えられる
+  year: 予算項目の設定へのリンク用
+%>
+<h6 class="notice-setting-heading" data-cf="<%= cf %>"><strong><%= title %></strong></h6>
+<% if (rows.length === 0) { %>
+  <div class="alert alert-light border py-2 small">
+    <% if (locked) { %>
+      この年度に予算を設定している<%= title %>はありません。
+    <% } else { %>
+      この年度の<%= title %>がまだありません。<a href="/finance/budget/expense-items?year=<%= encodeURIComponent(year) %>">予算項目の設定（グループ共通）</a>で登録してください。
+    <% } %>
+  </div>
+<% } else { %>
+  <div class="table-responsive"><table class="table notice-budget-table personal-select-table" data-selection-table>
+    <thead>
+      <tr>
+        <th>
+          <% if (!locked) { %>
+            <label class="select-use-label">
+              <input class="form-check-input" type="checkbox" data-toggle-all aria-label="すべて選ぶ／外す">
+              <span>使う</span>
+            </label>
+          <% } %>
+        </th>
+        <th>項目</th>
+        <th>予算額</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% let previousCategory = null; %>
+      <% rows.forEach((item, index) => { %>
+        <% const category = item.orphan ? 'グループの項目にないもの' : (item.category || 'その他'); %>
+        <% if ((useCategories || item.orphan) && category !== previousCategory) { previousCategory = category; %>
+          <tr class="table-light select-category-row"><th colspan="3" class="small"><%= category %></th></tr>
+        <% } %>
+        <tr class="<%= item.checked ? '' : 'text-muted' %>" data-select-row>
+          <td>
+            <% if (locked) { %>
+              <i class="fa-solid fa-lock text-muted small" title="運用中の年度のため項目は変更できません"></i>
+            <% } else { %>
+              <input class="form-check-input" type="checkbox" name="<%= prefix %>[<%= index %>][use]" value="on" id="<%= prefix %>Use<%= index %>" data-select-use <%= item.checked ? 'checked' : '' %>>
+            <% } %>
+            <input type="hidden" name="<%= prefix %>[<%= index %>][<%= keyField %>]" value="<%= item.item %>">
+          </td>
+          <td>
+            <label for="<%= prefix %>Use<%= index %>" class="mb-0 fw-bold"><%= item.item %></label>
+            <% if (item.orphan) { %><span class="badge bg-warning text-dark ms-1">グループの項目にありません</span><% } %>
+            <% if (item.description) { %><div class="small text-muted select-description"><%= item.description %></div><% } %>
+          </td>
+          <td>
+            <input type="number" inputmode="numeric" data-money-input name="<%= prefix %>[<%= index %>][budget]" value="<%= item.budget %>" class="form-control" aria-label="<%= item.item %>の予算額" <%= item.checked || locked ? '' : 'disabled' %>>
+          </td>
+        </tr>
+      <% }) %>
+    </tbody>
+    <tfoot>
+      <tr><th colspan="2" class="text-end"><%= title.replace('項目', '') %>予算の合計<%= locked ? '' : '（使う項目）' %></th><th class="text-end" data-select-total></th></tr>
+    </tfoot>
+  </table></div>
+  <% if (!locked && rows.some(item => item.orphan)) { %>
+    <div class="small text-muted">「グループの項目にありません」の項目は、チェックを外して保存すると予算から外れます。</div>
+  <% } %>
+<% } %>

@@ -16,7 +16,38 @@
     <a href="/finance/budget/group-summary?year=<%= encodeURIComponent(selectedYear) %>" class="btn btn-outline-secondary btn-sm">グループ予算を確認</a>
   </form>
 
+  <div class="budget-master-summary border rounded p-3 mb-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div>
+        <div class="fw-bold">
+          <i class="fa-solid fa-list-check"></i> <%= selectedYear %>年度の予算項目（<%= groupName %> 共通）
+          <% if (budgetMasterSummary.locked) { %><span class="badge bg-secondary ms-1"><i class="fa-solid fa-lock"></i> 運用中</span><% } %>
+        </div>
+        <div class="small text-muted mt-1">
+          <% if (budgetMasterSummary.itemCount === 0) { %>
+            まだ予算項目がありません。前年度から引き継ぐか、テンプレートを取り込んで始められます。
+          <% } else { %>
+            支出 <%= budgetMasterSummary.itemCount %>件（上位カテゴリー：<%= budgetMasterSummary.useCategories ? `使う・${budgetMasterSummary.categoryCount}分類` : '使わない' %>）
+            ／ 収入 <%= budgetMasterSummary.incomeCount %>件 ／ 控除 <%= budgetMasterSummary.deductionCount %>件 ／ 貯蓄 <%= budgetMasterSummary.savingCount %>件
+            <% if (budgetMasterSummary.templateName) { %>／ テンプレート：<%= budgetMasterSummary.templateName %><% } %>
+            <% if (!budgetMasterSummary.saved && !budgetMasterSummary.locked) { %><span class="badge bg-secondary ms-1">未確定</span><% } %>
+          <% } %>
+        </div>
+        <% if (budgetMasterSummary.locked) { %>
+          <div class="small text-muted mt-1">明細の登録が始まっています。項目の見直しは原則次年度に行ってください（確認のうえ、項目の追加・名前の変更はできます）。</div>
+        <% } %>
+      </div>
+      <div class="d-flex flex-wrap gap-2">
+        <a href="/finance/budget/expense-items?year=<%= encodeURIComponent(selectedYear) %>" class="btn <%= budgetMasterSummary.locked ? 'btn-outline-secondary' : 'btn-primary' %> btn-sm">
+          <%= budgetMasterSummary.locked ? '予算項目を見る・修正する' : (budgetMasterSummary.itemCount === 0 ? '予算項目を設定する' : '予算項目を編集する') %>
+        </a>
+        <a href="/finance/budget/expense-items?year=<%= budgetMasterSummary.nextYear %>" class="btn btn-outline-primary btn-sm"><%= budgetMasterSummary.nextYear %>年度の予算項目を設定する</a>
+      </div>
+    </div>
+  </div>
+
   <div class="mb-2 fw-bold"><%= groupName %> メンバー個人予算設定</div>
+  <div class="small text-muted mb-2">各メンバーは、グループ共通の支出項目から使う項目を選んで予算額を決めます。</div>
   <div class="d-flex flex-wrap gap-2 mb-3">
     <% (members || []).forEach((member) => { %>
       <form action="/finance/budget/setup" method="POST" class="d-inline">
@@ -56,6 +87,23 @@
             <th style="width: 4rem;">操作</th>
           </tr>
         </thead>
+        <% if (expenseCategoryManaged) { %>
+          <tbody class="table-light">
+            <% (managedExpenseCategoryGroups || []).forEach((group) => { %>
+              <tr>
+                <td>支出区分</td>
+                <td><%= group.name %></td>
+                <td class="small"><%= (group.item_names || []).join('、') %></td>
+                <td>
+                  <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="expenseCategoryMonthly" value="<%= group.name %>" aria-label="<%= group.name %>を月次表示" <%= group.show_in_monthly_calendar ? 'checked' : '' %>>
+                  </div>
+                </td>
+                <td></td>
+              </tr>
+            <% }) %>
+          </tbody>
+        <% } %>
         <tbody id="categoryGroupTableBody">
           <% (categoryGroups || []).forEach((group, idx) => { %>
             <tr>
@@ -101,6 +149,9 @@
         </tbody>
       </table>
     </div>
+    <% if (expenseCategoryManaged) { %>
+      <div class="small mb-2"><i class="fa-solid fa-circle-info"></i> この年度は上位カテゴリーを使う設定のため、支出区分の上位カテゴリーは<a href="/finance/budget/expense-items?year=<%= encodeURIComponent(selectedYear) %>">支出項目の設定</a>から作られます（ここでは月次表示だけ変えられます）。</div>
+    <% } %>
     <div class="text-muted small mb-2">※ 複数選択は Ctrl / Command キーを押しながら選択できます。月次表示にチェックした上位カテゴリーは月次カレンダー集計の控除の右に表示します。支出区分の上位カテゴリーは月次・年次サマリーで集計表示を切り替えられます。</div>
     <div class="d-flex gap-2">
       <button type="button" class="btn btn-secondary btn-sm" onclick="addCategoryGroupRow()">＋上位カテゴリー追加</button>

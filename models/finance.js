@@ -72,7 +72,10 @@ const financeSchema = new mongoose.Schema({
     tags: [{
         name: { type: String },
         category: { type: String }, // オプション強化ポイント：カテゴリ（例：食品、日用品など）
-        price: { type: Number }     // オプション強化ポイント：価格情報（任意）
+        price: { type: Number },    // オプション強化ポイント：価格情報（任意）。レシートでは値引き後の金額
+        quantity: { type: Number },   // レシート読み取り：数量
+        unit_price: { type: Number }, // レシート読み取り：単価
+        discount: { type: Number }    // レシート読み取り：値引き額
     }]
 });
 

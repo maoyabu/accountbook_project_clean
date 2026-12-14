@@ -1,5 +1,19 @@
 <% layout('layouts/boilerplate') %>
 <link rel="stylesheet" href="/css/finance-notice-board.css">
+<style>
+  .notice-personal-budget .personal-select-table { min-width: 0; }
+  .notice-personal-budget .personal-select-table th:first-child { width: 4.5rem; }
+  .notice-personal-budget .personal-select-table th:nth-child(2) { width: auto; }
+  .notice-personal-budget .personal-select-table th:last-child { width: 10rem; }
+  .notice-personal-budget .personal-select-table .select-category-row th { width: auto; }
+  .notice-personal-budget .personal-select-table .form-check-input { width: 1.25em; height: 1.25em; margin-top: 0; }
+  .personal-select-table .select-use-label { display: inline-flex; align-items: center; gap: .35rem; margin: 0; white-space: nowrap; }
+  .personal-select-table .select-description { font-weight: normal; }
+  .personal-select-table tfoot th { font-variant-numeric: tabular-nums; }
+  @media (max-width: 575.98px) {
+    .notice-personal-budget .personal-select-table th:last-child { width: 7.5rem; }
+  }
+</style>
 
 <div class="finance-notice-board notice-budget-page notice-personal-budget">
   <div class="notice-heading d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
@@ -18,86 +32,22 @@
       <input type="hidden" name="groupId" value="<%= groupId %>">
       <input type="hidden" name="year" value="<%= year %>">
       <input type="hidden" name="userId" value="<%= userId %>">
-      <!-- 収入項目 -->
-      <h6 class="notice-setting-heading" data-cf="収入"><strong>収入項目</strong></h6>
-      <div class="table-responsive"><table class="table notice-budget-table">
-        <thead>
-                    <tr><th>表示順</th><th>項目名</th><th>予算額</th><th>操作</th></tr>
-        </thead>
-        <tbody id="incomeItemsTableBody">
-          <% incomeItems.forEach((item, idx) => { %>
-            <tr>
-              <td><input type="number" name="incomeItems[<%= idx %>][display_order]" value="<%= item.display_order %>" class="form-control" required></td>
-              <td><input type="text" name="incomeItems[<%= idx %>][item]" value="<%= item.item %>" class="form-control" required></td>
-              <td><input type="number" inputmode="numeric" data-money-input name="incomeItems[<%= idx %>][budget]" value="<%= item.budget %>" class="form-control" required></td>
-              <td><button type="button" class="btn btn-danger btn-sm" onclick="removeRow(this)"><i class="fas fa-trash-alt"></i></button></td>
-            </tr>
-          <% }) %>
-        </tbody>
-      </table></div>
-            <button type="button" class="btn btn-secondary btn-sm" onclick="addRowTo('incomeItems')">＋項目追加</button>
-      <!-- 控除項目 -->
-      <h6 class="notice-setting-heading" data-cf="控除"><strong>控除項目</strong></h6>
-      <div class="table-responsive"><table class="table notice-budget-table">
-        <thead>
-                    <tr><th>表示順</th><th>項目名</th><th>予算額</th><th>操作</th></tr>
-        </thead>
-        <tbody id="deduItemsTableBody">
-          <% deduItems.forEach((item, idx) => { %>
-            <tr>
-              <td><input type="number" name="deduItems[<%= idx %>][display_order]" value="<%= item.display_order %>" class="form-control" required></td>
-              <td><input type="text" name="deduItems[<%= idx %>][item]" value="<%= item.item %>" class="form-control" required></td>
-              <td><input type="number" inputmode="numeric" data-money-input name="deduItems[<%= idx %>][budget]" value="<%= item.budget %>" class="form-control" required></td>
-              <td><button type="button" class="btn btn-danger btn-sm" onclick="removeRow(this)"><i class="fas fa-trash-alt"></i></button></td>
-            </tr>
-          <% }) %>
-        </tbody>
-      </table></div>
-            <button type="button" class="btn btn-secondary btn-sm" onclick="addRowTo('deduItems')">＋項目追加</button>
-      <!-- 貯蓄項目 -->
-      <h6 class="notice-setting-heading" data-cf="貯蓄"><strong>貯蓄項目</strong></h6>
-      <div class="table-responsive"><table class="table notice-budget-table">
-        <thead>
-                    <tr><th>表示順</th><th>項目名</th><th>予算額</th><th>操作</th></tr>
-        </thead>
-        <tbody id="savingItemsTableBody">
-          <% savingItems.forEach((item, idx) => { %>
-            <tr>
-              <td><input type="number" name="savingItems[<%= idx %>][display_order]" value="<%= item.display_order %>" class="form-control" required></td>
-              <td><input type="text" name="savingItems[<%= idx %>][item]" value="<%= item.item %>" class="form-control" required></td>
-              <td><input type="number" inputmode="numeric" data-money-input name="savingItems[<%= idx %>][budget]" value="<%= item.budget %>" class="form-control" required></td>
-              <td><button type="button" class="btn btn-danger btn-sm" onclick="removeRow(this)"><i class="fas fa-trash-alt"></i></button></td>
-            </tr>
-          <% }) %>
-        </tbody>
-      </table></div>
-                <button type="button" class="btn btn-secondary btn-sm" onclick="addRowTo('savingItems')">＋項目追加</button>
-      <!-- 支出項目 -->
-      <h6 class="notice-setting-heading" data-cf="支出"><strong>支出の項目と予算の設定</strong></h6>
-      <div class="table-responsive"><table class="table notice-budget-table">
-        <thead>
-          <tr><th>表示順</th><th>項目</th><th>予算額</th><th>操作</th></tr>
-        </thead>
-        <tbody id="budgetTableBody">
-          <% budgetItems.sort((a, b) => (a.display_order || 0) - (b.display_order || 0)).forEach((item, index) => { %>
-            <tr>
-              <td>
-                <input type="number" name="items[<%= index %>][display_order]" value="<%= item.display_order || index + 1 %>" class="form-control" required>
-              </td>
-              <td>
-                <input type="text" name="items[<%= index %>][expense_item]" value="<%= item.expense_item %>" class="form-control" required>
-              </td>
-              <td>
-                <input type="number" inputmode="numeric" data-money-input name="items[<%= index %>][budget]" value="<%= item.budget %>" class="form-control" required>
-              </td>
-              <td>
-                <button type="button" class="btn btn-danger btn-sm" onclick="removeRow(this)"><i class="fas fa-trash-alt"></i></button>
-              </td>
-            </tr>
-          <% }) %>
-        </tbody>
-      </table></div>
-      <button type="button" class="btn btn-secondary btn-sm" onclick="addRowTo('items')">＋項目追加</button>
+      <% if (locked) { %>
+        <div class="alert alert-secondary py-2 small mt-2">
+          <i class="fa-solid fa-lock"></i> この年度はすでに明細が登録されている（運用中の）ため、ここでは予算額だけ変更できます。項目の追加・名前の変更は「予算項目の設定」から行えます。
+        </div>
+      <% } %>
+      <!-- 収入項目（グループ共通の項目から選ぶ） -->
+      <%- include('../partials/budgetSelectionTable', { prefix: 'incomeItems', keyField: 'item', title: '収入項目', cf: '収入', rows: incomeItems, useCategories: false, locked, year }) %>
+      <!-- 控除項目（グループ共通の項目から選ぶ） -->
+      <%- include('../partials/budgetSelectionTable', { prefix: 'deduItems', keyField: 'item', title: '控除項目', cf: '控除', rows: deduItems, useCategories: false, locked, year }) %>
+      <!-- 貯蓄項目（グループ共通の項目から選ぶ） -->
+      <%- include('../partials/budgetSelectionTable', { prefix: 'savingItems', keyField: 'item', title: '貯蓄項目', cf: '貯蓄', rows: savingItems, useCategories: false, locked, year }) %>
+      <!-- 支出項目（グループ共通の項目から選ぶ） -->
+      <div class="d-flex justify-content-end small mt-3">
+        <a href="/finance/budget/expense-items?year=<%= encodeURIComponent(year) %>">予算項目の設定（グループ共通）を開く</a>
+      </div>
+      <%- include('../partials/budgetSelectionTable', { prefix: 'items', keyField: 'expense_item', title: '支出項目', cf: '支出', rows: budgetItems, useCategories, locked, year }) %>
     </form>
     <hr>
     <div class="text-center mt-3">
@@ -107,51 +57,42 @@
 
 </div>
 <script>
-function addRowTo(sectionId) {
-  const isExpense = sectionId === 'items';
-  const tbodyId = isExpense ? 'budgetTableBody' : sectionId + 'TableBody';
-  const itemNameKey = isExpense ? 'expense_item' : 'item';
+document.querySelectorAll('[data-selection-table]').forEach((table) => {
+  const toggleAll = table.querySelector('[data-toggle-all]');
+  const totalCell = table.querySelector('[data-select-total]');
+  const rows = () => Array.from(table.querySelectorAll('[data-select-row]'));
+  const toNumber = (value) => Number(String(value || '').replace(/,/g, '')) || 0;
 
-  const tbody = document.getElementById(tbodyId);
-  if (!tbody) {
-    console.error(`Error: tbody element not found with id: ${tbodyId}`);
-    return;
-  }
-
-  const index = tbody.children.length;
-  let maxOrder = 0;
-  const selector = `input[name^="${sectionId}"][name$="[display_order]"]`;
-  for (let i = 0; i < tbody.children.length; i++) {
-    const input = tbody.children[i].querySelector(selector);
-    if (input && input.value) {
-      const val = parseInt(input.value, 10);
-      if (!isNaN(val) && val > maxOrder) {
-        maxOrder = val;
+  const refresh = () => {
+    let total = 0;
+    const checkboxes = [];
+    rows().forEach((row) => {
+      const checkbox = row.querySelector('[data-select-use]');
+      const budgetInput = row.querySelector('input[name$="[budget]"]');
+      const used = checkbox ? checkbox.checked : true;
+      if (checkbox) {
+        checkboxes.push(checkbox);
+        budgetInput.disabled = !used;
+        row.classList.toggle('text-muted', !used);
       }
+      if (used) total += toNumber(budgetInput.value);
+    });
+    if (toggleAll) {
+      toggleAll.checked = checkboxes.length > 0 && checkboxes.every(cb => cb.checked);
+      toggleAll.indeterminate = !toggleAll.checked && checkboxes.some(cb => cb.checked);
     }
-  }
-  const newOrder = maxOrder + 1;
+    totalCell.textContent = `${total.toLocaleString('ja-JP')}円`;
+  };
 
-  const newRow = document.createElement('tr');
-  newRow.innerHTML = `
-    <td>
-      <input type="number" name="${sectionId}[${index}][display_order]" value="${newOrder}" class="form-control" required>
-    </td>
-    <td>
-      <input type="text" name="${sectionId}[${index}][${itemNameKey}]" class="form-control" required>
-    </td>
-    <td>
-      <input type="number" inputmode="numeric" data-money-input name="${sectionId}[${index}][budget]" value="0" class="form-control" required>
-    </td>
-    <td>
-      <button type="button" class="btn btn-danger btn-sm" onclick="removeRow(this)"><i class="fas fa-trash-alt"></i></button>
-    </td>
-  `;
-  tbody.appendChild(newRow);
-}
-
-function removeRow(button) {
-  const row = button.closest('tr');
-  row.remove();
-}
+  table.addEventListener('change', refresh);
+  table.addEventListener('input', refresh);
+  toggleAll?.addEventListener('change', () => {
+    rows().forEach((row) => {
+      const checkbox = row.querySelector('[data-select-use]');
+      if (checkbox) checkbox.checked = toggleAll.checked;
+    });
+    refresh();
+  });
+  refresh();
+});
 </script>
