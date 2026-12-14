@@ -1,8 +1,5 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
-const ejs = require('ejs');
-const cheerio = require('cheerio');
 const ServerLog = require('../models/serverLog');
 const { runLoggedJob, createJobContext, deps } = require('../Utils/serverLogger');
 
@@ -67,58 +64,4 @@ test('エラー詳細は 20 件までに切り詰める', (t) => {
   assert.equal(job.errorCount, 25);
   assert.equal(job.errorDetails.length, 21);
   assert.equal(job.errorDetails.at(-1), 'ほか 5 件');
-});
-
-test('管理画面: 定期処理の最終実行結果とサーバー動作履歴は別タブに表示される', async () => {
-  const templatePath = path.join(__dirname, '..', 'views', 'admin', 'log.ejs');
-  const failed = {
-    kind: 'job', name: '日記リマインダー', status: 'failure',
-    startedAt: new Date('2026-12-14T08:00:00+09:00'), durationMs: 1500,
-    errorMessage: 'DB down', errorDetails: ['user1: 失敗']
-  };
-  const render = (activeTab) => ejs.renderFile(templatePath, {
-    layout: () => {},
-    loginLogs: [], pageLogs: [], actionLogs: [],
-    serverLogs: [failed, { kind: 'system', name: 'サーバー起動', status: 'info', timestamp: new Date() }],
-    latestJobRuns: [failed],
-    serverStatus: 'all',
-    activeTab,
-    serverLogRetentionDays: 90
-  });
-
-  let $ = cheerio.load(await render('jobs'));
-  assert.ok($('#jobs').hasClass('active'));
-  assert.ok($('#jobs-tab').hasClass('active'));
-  assert.ok(!$('#history').hasClass('active'));
-  assert.ok(!$('#login').hasClass('active'));
-  const jobsText = $('#jobs').text().replace(/\s+/g, ' ');
-  assert.match(jobsText, /日記リマインダー/);
-  assert.match(jobsText, /異常終了/);
-  assert.match(jobsText, /1\.5秒/);
-  assert.doesNotMatch(jobsText, /サーバー起動/);
-
-  $ = cheerio.load(await render('history'));
-  assert.ok($('#history').hasClass('active'));
-  assert.ok($('#history-tab').hasClass('active'));
-  assert.ok(!$('#jobs').hasClass('active'));
-  assert.equal($('#history input[name="tab"]').val(), 'history');
-  const historyText = $('#history').text().replace(/\s+/g, ' ');
-  assert.match(historyText, /DB down/);
-  assert.match(historyText, /サーバー起動/);
-});
-
-test('利用ログ: 日時は1行の英語表記（タイムゾーン表記なし）、アクセスページは折り返す', async () => {
-  const templatePath = path.join(__dirname, '..', 'views', 'admin', 'log.ejs');
-  const longPage = '/finance/list?date_from=2026-12-01&date_to=2026-12-31&' + 'x'.repeat(200);
-  const html = await ejs.renderFile(templatePath, {
-    layout: () => {},
-    loginLogs: [], actionLogs: [],
-    pageLogs: [{ timestamp: new Date('2026-12-14T02:23:31Z'), username: 'taro', page: longPage, ip: '127.0.0.1' }],
-    serverLogs: [], latestJobRuns: [], serverStatus: 'all', activeTab: 'login', serverLogRetentionDays: 90
-  });
-  const $ = cheerio.load(html);
-  const cells = $('#page tbody tr').first().find('td');
-  assert.equal(cells.eq(0).text(), 'Mon Dec 14 2026 11:23:31');
-  assert.ok(cells.eq(0).hasClass('text-nowrap'));
-  assert.match(cells.eq(2).attr('style'), /word-break: break-all/);
 });

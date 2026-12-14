@@ -23,4 +23,7 @@ const logSchema = new Schema({
   target: String
 });
 
+// 管理画面のログ検索（種別ごとに新しい順）用
+logSchema.index({ type: 1, timestamp: -1 });
+
 module.exports = mongoose.model('Log', logSchema);

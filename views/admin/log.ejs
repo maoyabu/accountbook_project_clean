@@ -18,7 +18,12 @@
     info: { text: '記録', cls: 'bg-secondary' }
   };
   const kindLabels = { job: '定期処理', system: 'システム', error: 'エラー' };
-  // 表示中のタブ（login / jobs / history）
+  const loginResultLabels = { success: '成功', failure: '失敗' };
+  const historyStatusLabels = { problem: '異常終了・一部エラー', success: '正常終了', warning: '一部エラー', failure: '異常終了', info: '記録' };
+  const resultCount = (tab) => counts[tab] > limit
+    ? `該当 ${counts[tab].toLocaleString('ja-JP')}件（新しい順に${limit}件を表示）`
+    : `該当 ${counts[tab].toLocaleString('ja-JP')}件`;
+  // 表示中のタブ（login / page / action / jobs / history）
   const navActive = (key) => activeTab === key ? ' active' : '';
   const paneActive = (key) => activeTab === key ? ' show active' : '';
 %>
@@ -28,26 +33,55 @@
   <h3>利用ログ・アクセス解析</h3>
 
   <ul class="nav nav-tabs" id="logTab" role="tablist">
-    <li class="nav-item" role="presentation">
-      <button class="nav-link<%= navActive('login') %>" id="login-tab" data-bs-toggle="tab" data-bs-target="#login" type="button" role="tab">ログイン履歴</button>
-    </li>
-    <li class="nav-item" role="presentation">
-      <button class="nav-link" id="page-tab" data-bs-toggle="tab" data-bs-target="#page" type="button" role="tab">ページアクセス</button>
-    </li>
-    <li class="nav-item" role="presentation">
-      <button class="nav-link" id="action-tab" data-bs-toggle="tab" data-bs-target="#action" type="button" role="tab">アクションログ</button>
-    </li>
-    <li class="nav-item" role="presentation">
-      <button class="nav-link<%= navActive('jobs') %>" id="jobs-tab" data-bs-toggle="tab" data-bs-target="#jobs" type="button" role="tab">定期処理の最終実行結果</button>
-    </li>
-    <li class="nav-item" role="presentation">
-      <button class="nav-link<%= navActive('history') %>" id="history-tab" data-bs-toggle="tab" data-bs-target="#history" type="button" role="tab">サーバー動作履歴</button>
-    </li>
+    <% [
+      ['login', 'ログイン履歴'],
+      ['page', 'ページアクセス'],
+      ['action', 'アクションログ'],
+      ['jobs', '定期処理の最終実行結果'],
+      ['history', 'サーバー動作履歴']
+    ].forEach(([key, label]) => { %>
+      <li class="nav-item" role="presentation">
+        <button class="nav-link<%= navActive(key) %>" id="<%= key %>-tab" data-bs-toggle="tab" data-bs-target="#<%= key %>" type="button" role="tab">
+          <%= label %><% if (filterUrls[key].active) { %> <i class="fa-solid fa-filter small" title="絞り込み中"></i><% } %>
+        </button>
+      </li>
+    <% }) %>
   </ul>
 
   <div class="tab-content border border-top-0 p-3" id="logTabContent">
+    <%# ───── ログイン履歴 ───── %>
     <div class="tab-pane fade<%= paneActive('login') %>" id="login" role="tabpanel">
       <h5>ログイン履歴</h5>
+      <form method="get" action="/admin/logs" class="row g-2 align-items-end mb-2 log-filter">
+        <input type="hidden" name="tab" value="login">
+        <% filterUrls.login.hidden.forEach(h => { %><input type="hidden" name="<%= h.name %>" value="<%= h.value %>"><% }) %>
+        <div class="col-12 col-md-4">
+          <label class="form-label small mb-1" for="login_q">キーワード</label>
+          <input type="search" class="form-control form-control-sm" id="login_q" name="login_q" value="<%= filters.login.q %>" placeholder="ユーザー名・IPアドレス">
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label small mb-1" for="login_from">開始日</label>
+          <input type="date" class="form-control form-control-sm" id="login_from" name="login_from" value="<%= filters.login.from %>">
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label small mb-1" for="login_to">終了日</label>
+          <input type="date" class="form-control form-control-sm" id="login_to" name="login_to" value="<%= filters.login.to %>">
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label small mb-1" for="login_result">成功/失敗</label>
+          <select class="form-select form-select-sm" id="login_result" name="login_result">
+            <option value="">すべて</option>
+            <% Object.entries(loginResultLabels).forEach(([value, label]) => { %>
+              <option value="<%= value %>" <%= filters.login.result === value ? 'selected' : '' %>><%= label %></option>
+            <% }) %>
+          </select>
+        </div>
+        <div class="col-6 col-md-2 d-flex gap-2">
+          <button type="submit" class="btn btn-sm btn-primary text-nowrap"><i class="fa-solid fa-magnifying-glass"></i> 検索</button>
+          <% if (filterUrls.login.active) { %><a class="btn btn-sm btn-outline-secondary text-nowrap" href="<%= filterUrls.login.clear %>">クリア</a><% } %>
+        </div>
+      </form>
+      <p class="text-muted small mb-2"><%= resultCount('login') %></p>
       <table class="table table-bordered table-sm">
         <thead class="text-nowrap" style="background-color: #44616D; color: white;">
           <tr>
@@ -58,6 +92,7 @@
           </tr>
         </thead>
         <tbody>
+          <% if (loginLogs.length === 0) { %><tr><td colspan="4" class="text-muted">該当する記録がありません</td></tr><% } %>
           <% loginLogs.forEach(log => { %>
             <tr>
               <td class="text-nowrap"><%= fmtLogTime(log.timestamp) %></td>
@@ -70,8 +105,40 @@
       </table>
     </div>
 
-    <div class="tab-pane fade" id="page" role="tabpanel">
-      <h5>ページアクセス履歴</h5>
+    <%# ───── ページアクセス ───── %>
+    <div class="tab-pane fade<%= paneActive('page') %>" id="page" role="tabpanel">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <h5 class="mb-0">ページアクセス履歴</h5>
+        <form method="post" action="/admin/logs/page-retention" class="d-flex align-items-center gap-2 small" id="pageRetentionForm">
+          <label for="retentionDays" class="text-nowrap mb-0">保存期間</label>
+          <input type="number" class="form-control form-control-sm" style="width: 6rem;" id="retentionDays" name="retentionDays"
+                 value="<%= pageLogRetention.days %>" min="<%= pageLogRetention.min %>" max="<%= pageLogRetention.max %>" step="1" required>
+          <span class="text-nowrap">日</span>
+          <button type="submit" class="btn btn-sm btn-outline-primary text-nowrap"
+                  onclick="return confirm('保存期間を変更すると、期間を過ぎたページアクセスログはすぐに削除されます。よろしいですか？');">保存</button>
+        </form>
+      </div>
+      <form method="get" action="/admin/logs" class="row g-2 align-items-end mb-2 log-filter">
+        <input type="hidden" name="tab" value="page">
+        <% filterUrls.page.hidden.forEach(h => { %><input type="hidden" name="<%= h.name %>" value="<%= h.value %>"><% }) %>
+        <div class="col-12 col-md-6">
+          <label class="form-label small mb-1" for="page_q">キーワード</label>
+          <input type="search" class="form-control form-control-sm" id="page_q" name="page_q" value="<%= filters.page.q %>" placeholder="ユーザー名・アクセスページ・IPアドレス">
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label small mb-1" for="page_from">開始日</label>
+          <input type="date" class="form-control form-control-sm" id="page_from" name="page_from" value="<%= filters.page.from %>">
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label small mb-1" for="page_to">終了日</label>
+          <input type="date" class="form-control form-control-sm" id="page_to" name="page_to" value="<%= filters.page.to %>">
+        </div>
+        <div class="col-12 col-md-2 d-flex gap-2">
+          <button type="submit" class="btn btn-sm btn-primary text-nowrap"><i class="fa-solid fa-magnifying-glass"></i> 検索</button>
+          <% if (filterUrls.page.active) { %><a class="btn btn-sm btn-outline-secondary text-nowrap" href="<%= filterUrls.page.clear %>">クリア</a><% } %>
+        </div>
+      </form>
+      <p class="text-muted small mb-2"><%= resultCount('page') %>（<%= pageLogRetention.days %>日より古い記録は毎日4時に自動削除。保存期間は<%= pageLogRetention.min %>〜<%= pageLogRetention.max %>日で設定できます）</p>
       <table class="table table-bordered table-sm">
         <thead class="text-nowrap" style="background-color: #44616D; color: white;">
           <tr>
@@ -82,6 +149,7 @@
           </tr>
         </thead>
         <tbody>
+          <% if (pageLogs.length === 0) { %><tr><td colspan="4" class="text-muted">該当する記録がありません</td></tr><% } %>
           <% pageLogs.forEach(log => { %>
             <tr>
               <td class="text-nowrap"><%= fmtLogTime(log.timestamp) %></td>
@@ -94,8 +162,39 @@
       </table>
     </div>
 
-    <div class="tab-pane fade" id="action" role="tabpanel">
+    <%# ───── アクションログ ───── %>
+    <div class="tab-pane fade<%= paneActive('action') %>" id="action" role="tabpanel">
       <h5>アクションログ</h5>
+      <form method="get" action="/admin/logs" class="row g-2 align-items-end mb-2 log-filter">
+        <input type="hidden" name="tab" value="action">
+        <% filterUrls.action.hidden.forEach(h => { %><input type="hidden" name="<%= h.name %>" value="<%= h.value %>"><% }) %>
+        <div class="col-12 col-md-4">
+          <label class="form-label small mb-1" for="action_q">キーワード</label>
+          <input type="search" class="form-control form-control-sm" id="action_q" name="action_q" value="<%= filters.action.q %>" placeholder="ユーザー名・アクション・対象・IPアドレス">
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label small mb-1" for="action_from">開始日</label>
+          <input type="date" class="form-control form-control-sm" id="action_from" name="action_from" value="<%= filters.action.from %>">
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label small mb-1" for="action_to">終了日</label>
+          <input type="date" class="form-control form-control-sm" id="action_to" name="action_to" value="<%= filters.action.to %>">
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label small mb-1" for="action_action">アクション</label>
+          <select class="form-select form-select-sm" id="action_action" name="action_action">
+            <option value="">すべて</option>
+            <% actionNames.forEach(name => { %>
+              <option value="<%= name %>" <%= filters.action.action === name ? 'selected' : '' %>><%= name %></option>
+            <% }) %>
+          </select>
+        </div>
+        <div class="col-6 col-md-2 d-flex gap-2">
+          <button type="submit" class="btn btn-sm btn-primary text-nowrap"><i class="fa-solid fa-magnifying-glass"></i> 検索</button>
+          <% if (filterUrls.action.active) { %><a class="btn btn-sm btn-outline-secondary text-nowrap" href="<%= filterUrls.action.clear %>">クリア</a><% } %>
+        </div>
+      </form>
+      <p class="text-muted small mb-2"><%= resultCount('action') %></p>
       <table class="table table-bordered table-sm">
         <thead class="text-nowrap" style="background-color: #44616D; color: white;">
           <tr>
@@ -107,6 +206,7 @@
           </tr>
         </thead>
         <tbody>
+          <% if (actionLogs.length === 0) { %><tr><td colspan="5" class="text-muted">該当する記録がありません</td></tr><% } %>
           <% actionLogs.forEach(log => { %>
             <tr>
               <td class="text-nowrap"><%= fmtLogTime(log.timestamp) %></td>
@@ -120,8 +220,26 @@
       </table>
     </div>
 
+    <%# ───── 定期処理の最終実行結果 ───── %>
     <div class="tab-pane fade<%= paneActive('jobs') %>" id="jobs" role="tabpanel">
       <h5>定期処理の最終実行結果</h5>
+      <form method="get" action="/admin/logs" class="row g-2 align-items-end mb-2 log-filter">
+        <input type="hidden" name="tab" value="jobs">
+        <% filterUrls.jobs.hidden.forEach(h => { %><input type="hidden" name="<%= h.name %>" value="<%= h.value %>"><% }) %>
+        <div class="col-6 col-md-3">
+          <label class="form-label small mb-1" for="jobs_status">結果</label>
+          <select class="form-select form-select-sm" id="jobs_status" name="jobs_status">
+            <option value="">すべて</option>
+            <% ['success', 'warning', 'failure'].forEach(value => { %>
+              <option value="<%= value %>" <%= filters.jobs.status === value ? 'selected' : '' %>><%= statusLabels[value].text %></option>
+            <% }) %>
+          </select>
+        </div>
+        <div class="col-6 col-md-3 d-flex gap-2">
+          <button type="submit" class="btn btn-sm btn-primary text-nowrap"><i class="fa-solid fa-magnifying-glass"></i> 絞り込み</button>
+          <% if (filterUrls.jobs.active) { %><a class="btn btn-sm btn-outline-secondary text-nowrap" href="<%= filterUrls.jobs.clear %>">クリア</a><% } %>
+        </div>
+      </form>
       <table class="table table-bordered table-sm">
         <thead class="text-nowrap" style="background-color: #44616D; color: white;">
           <tr>
@@ -134,7 +252,7 @@
         </thead>
         <tbody>
           <% if (latestJobRuns.length === 0) { %>
-            <tr><td colspan="5" class="text-muted">まだ実行記録がありません</td></tr>
+            <tr><td colspan="5" class="text-muted"><%= filterUrls.jobs.active ? '該当する処理がありません' : 'まだ実行記録がありません' %></td></tr>
           <% } %>
           <% latestJobRuns.forEach(log => { const st = statusLabels[log.status] || statusLabels.info; %>
             <tr>
@@ -149,18 +267,48 @@
       </table>
     </div>
 
+    <%# ───── サーバー動作履歴 ───── %>
     <div class="tab-pane fade<%= paneActive('history') %>" id="history" role="tabpanel">
-      <div class="d-flex justify-content-between align-items-center mb-2">
-        <h5 class="mb-0">サーバー動作履歴</h5>
-        <form method="get" action="/admin/logs" class="d-flex align-items-center gap-2">
-          <input type="hidden" name="tab" value="history">
-          <select name="serverStatus" class="form-select form-select-sm" onchange="this.form.submit()">
-            <option value="all" <%= serverStatus === 'all' ? 'selected' : '' %>>すべて</option>
-            <option value="problem" <%= serverStatus === 'problem' ? 'selected' : '' %>>異常終了・一部エラーのみ</option>
+      <h5>サーバー動作履歴</h5>
+      <form method="get" action="/admin/logs" class="row g-2 align-items-end mb-2 log-filter">
+        <input type="hidden" name="tab" value="history">
+        <% filterUrls.history.hidden.forEach(h => { %><input type="hidden" name="<%= h.name %>" value="<%= h.value %>"><% }) %>
+        <div class="col-12 col-md-3">
+          <label class="form-label small mb-1" for="history_q">キーワード</label>
+          <input type="search" class="form-control form-control-sm" id="history_q" name="history_q" value="<%= filters.history.q %>" placeholder="処理名・内容・エラー・URL・ユーザー名">
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label small mb-1" for="history_from">開始日</label>
+          <input type="date" class="form-control form-control-sm" id="history_from" name="history_from" value="<%= filters.history.from %>">
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label small mb-1" for="history_to">終了日</label>
+          <input type="date" class="form-control form-control-sm" id="history_to" name="history_to" value="<%= filters.history.to %>">
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label small mb-1" for="history_kind">種別</label>
+          <select class="form-select form-select-sm" id="history_kind" name="history_kind">
+            <option value="">すべて</option>
+            <% Object.entries(kindLabels).forEach(([value, label]) => { %>
+              <option value="<%= value %>" <%= filters.history.kind === value ? 'selected' : '' %>><%= label %></option>
+            <% }) %>
           </select>
-        </form>
-      </div>
-      <p class="text-muted small mb-2">直近200件を表示（<%= serverLogRetentionDays %>日より古い記録は自動削除）</p>
+        </div>
+        <div class="col-6 col-md-3">
+          <label class="form-label small mb-1" for="history_status">結果</label>
+          <select class="form-select form-select-sm" id="history_status" name="history_status">
+            <option value="">すべて</option>
+            <% Object.entries(historyStatusLabels).forEach(([value, label]) => { %>
+              <option value="<%= value %>" <%= filters.history.status === value ? 'selected' : '' %>><%= label %></option>
+            <% }) %>
+          </select>
+        </div>
+        <div class="col-12 col-md-auto d-flex gap-2">
+          <button type="submit" class="btn btn-sm btn-primary text-nowrap"><i class="fa-solid fa-magnifying-glass"></i> 検索</button>
+          <% if (filterUrls.history.active) { %><a class="btn btn-sm btn-outline-secondary text-nowrap" href="<%= filterUrls.history.clear %>">クリア</a><% } %>
+        </div>
+      </form>
+      <p class="text-muted small mb-2"><%= resultCount('history') %>（<%= serverLogRetentionDays %>日より古い記録は自動削除）</p>
       <table class="table table-bordered table-sm">
         <thead class="text-nowrap" style="background-color: #44616D; color: white;">
           <tr>

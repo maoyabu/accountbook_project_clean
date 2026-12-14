@@ -8,6 +8,15 @@ const Group = require('../models/groups');
 const FinanceUser = require('../models/users');
 const Log = require('../models/log');
 const ServerLog = require('../models/serverLog');
+const {
+  LOG_TABS, parseLogFilters, resolveActiveTab, buildLoginQuery, buildPageQuery, buildActionQuery,
+  buildJobsMatch, buildHistoryQuery, isFiltered, toQueryString, hiddenFieldsExcept
+} = require('../Utils/logFilters');
+const {
+  MIN_RETENTION_DAYS, MAX_RETENTION_DAYS, parseRetentionDays,
+  getPageLogRetentionDays, setPageLogRetentionDays, deleteExpiredPageLogs
+} = require('../Utils/pageLogRetention');
+const { scheduleCron } = require('../Utils/cronSchedule');
 const Inquiry = require('../models/inquiry');
 const Qa = require('../models/qa'); 
 const Planner = require('../models/planner');
@@ -84,7 +93,7 @@ router.get('/', isAdmin, async (req, res) => {
       { icon: 'fa-chart-line', value: todayAccessUsers.filter(Boolean).length, label: '本日のアクセスユーザー', href: '/admin/logs' }
     ],
     systemStatus: problemJobCount > 0
-      ? { ok: false, text: '要確認', detail: `直近24時間のエラー ${problemJobCount}件`, href: '/admin/logs?tab=history&serverStatus=problem' }
+      ? { ok: false, text: '要確認', detail: `直近24時間のエラー ${problemJobCount}件`, href: '/admin/logs?tab=history&history_status=problem' }
       : { ok: true, text: '稼働中', detail: 'システム状態', href: '/admin/logs?tab=jobs' }
   });
 });
@@ -440,22 +449,40 @@ router.post('/users/:id/delete', isAdmin, async (req, res) => {
 //アクセスログ
 // ログ表示
 router.get('/logs', isAdmin, async (req, res) => {
+  const LIMIT = 200;
+  const filters = parseLogFilters(req.query);
+  const loginQuery = buildLoginQuery(filters.login);
+  const pageQuery = buildPageQuery(filters.page);
+  const actionQuery = buildActionQuery(filters.action);
+  const historyQuery = buildHistoryQuery(filters.history);
 
-  const loginLogs = await Log.find({ type: 'login' }).sort({ timestamp: -1 }).limit(100);
-  const pageLogs = await Log.find({ type: 'page' }).sort({ timestamp: -1 }).limit(100);
-  const actionLogs = await Log.find({ type: 'action' }).sort({ timestamp: -1 }).limit(100);
-
-  // サーバー動作ログ（problem: 異常終了・一部エラーのみ）
-  const serverStatus = req.query.serverStatus === 'problem' ? 'problem' : 'all';
-  const serverFilter = serverStatus === 'problem' ? { status: { $in: ['failure', 'warning'] } } : {};
-  const serverLogs = await ServerLog.find(serverFilter).sort({ timestamp: -1 }).limit(200).lean();
-  // 定期処理ごとの最終実行結果
-  const latestJobRuns = await ServerLog.aggregate([
-    { $match: { kind: 'job' } },
-    { $sort: { timestamp: -1 } },
-    { $group: { _id: '$name', latest: { $first: '$$ROOT' } } },
-    { $replaceRoot: { newRoot: '$latest' } },
-    { $sort: { name: 1 } }
+  const [
+    loginLogs, loginCount,
+    pageLogs, pageCount,
+    actionLogs, actionCount, actionNames,
+    serverLogs, serverCount,
+    latestJobRuns,
+    pageLogRetentionDays
+  ] = await Promise.all([
+    Log.find(loginQuery).sort({ timestamp: -1 }).limit(LIMIT).lean(),
+    Log.countDocuments(loginQuery),
+    Log.find(pageQuery).sort({ timestamp: -1 }).limit(LIMIT).lean(),
+    Log.countDocuments(pageQuery),
+    Log.find(actionQuery).sort({ timestamp: -1 }).limit(LIMIT).lean(),
+    Log.countDocuments(actionQuery),
+    Log.distinct('action', { type: 'action' }),
+    ServerLog.find(historyQuery).sort({ timestamp: -1 }).limit(LIMIT).lean(),
+    ServerLog.countDocuments(historyQuery),
+    // 定期処理ごとの最終実行結果（結果での絞り込みは最終実行に対して行う）
+    ServerLog.aggregate([
+      { $match: { kind: 'job' } },
+      { $sort: { timestamp: -1 } },
+      { $group: { _id: '$name', latest: { $first: '$$ROOT' } } },
+      { $replaceRoot: { newRoot: '$latest' } },
+      { $match: buildJobsMatch(filters.jobs) },
+      { $sort: { name: 1 } }
+    ]),
+    getPageLogRetentionDays()
   ]);
 
   res.render('admin/log', {
@@ -464,11 +491,50 @@ router.get('/logs', isAdmin, async (req, res) => {
     actionLogs,
     serverLogs,
     latestJobRuns,
-    serverStatus,
-    // tab=server は以前のリンク用（定期処理の最終実行結果を開く）
-    activeTab: ['jobs', 'history'].includes(req.query.tab) ? req.query.tab : (req.query.tab === 'server' ? 'jobs' : 'login'),
-    serverLogRetentionDays: ServerLog.RETENTION_DAYS
+    counts: { login: loginCount, page: pageCount, action: actionCount, history: serverCount },
+    limit: LIMIT,
+    actionNames: actionNames.filter(Boolean).sort(),
+    filters,
+    activeTab: resolveActiveTab(req.query),
+    filterUrls: Object.fromEntries(LOG_TABS.map(tab => [tab, {
+      clear: `/admin/logs${toQueryString(filters, { tab, omitTab: tab })}`,
+      hidden: hiddenFieldsExcept(filters, tab),
+      active: isFiltered(filters[tab])
+    }])),
+    serverLogRetentionDays: ServerLog.RETENTION_DAYS,
+    pageLogRetention: { days: pageLogRetentionDays, min: MIN_RETENTION_DAYS, max: MAX_RETENTION_DAYS }
   });
+});
+
+// ページアクセスログの保存期間を変更し、期間を過ぎたログをすぐに削除する
+router.post('/logs/page-retention', isAdmin, async (req, res) => {
+  const backUrl = '/admin/logs?tab=page';
+  const days = parseRetentionDays(req.body.retentionDays);
+  if (days === null) {
+    req.flash('error', `保存期間は${MIN_RETENTION_DAYS}〜${MAX_RETENTION_DAYS}日の整数で指定してください`);
+    return res.redirect(backUrl);
+  }
+  try {
+    await setPageLogRetentionDays(days, req.user.username);
+    await logAction({ req, action: '更新', target: `ページアクセスログ保存期間（${days}日）` });
+    const { deletedCount } = await deleteExpiredPageLogs({ days });
+    req.flash('success', `ページアクセスログの保存期間を${days}日に変更しました（期間を過ぎたログ ${deletedCount.toLocaleString('ja-JP')}件を削除）`);
+  } catch (err) {
+    console.error('ページアクセスログ保存期間の更新に失敗:', err);
+    req.flash('error', '保存期間の更新に失敗しました');
+  }
+  return res.redirect(backUrl);
+});
+
+// 保存期間を過ぎたページアクセスログを毎日削除する
+scheduleCron('0 4 * * *', async (job) => {
+  if (mongoose.connection.readyState !== 1) return;
+  const { retentionDays, deletedCount } = await deleteExpiredPageLogs();
+  job.count(`削除（保存期間${retentionDays}日）`, deletedCount);
+}, {
+  name: 'ページアクセスログの削除',
+  timezone: 'Asia/Tokyo',
+  noOverlap: true
 });
 
 //　グループ管理
