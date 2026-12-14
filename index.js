@@ -85,7 +85,6 @@ const {
 const { buildQuickMenuItems } = require('./Utils/financeQuickMenu');
 
 const googlePhotosRouter = require('./routes/googlePhotos');
-const ocrRoutes = require('./routes/ocr');
 
 const financeRoutes = require('./routes/finance');
 const userRoutes = require('./routes/users');
@@ -539,8 +538,6 @@ app.use('/resume', resumeRoutes);
 app.use('/planner', plannerRoutes);
 // Message へのルート
 app.use('/message', messageRoutes);
-// OCR関連のルート
-app.use('/ocr', ocrRoutes);
 
 // Chrome DevTools の自動アクセス（ログ抑制）
 app.get('/.well-known/appspecific/com.chrome.devtools.json', (req, res) => {
