@@ -9,7 +9,12 @@ const Group = require('../../models/groups');                  // グループ
 const User = require('../../models/users');                    // ユーザー
 const FinancePaymentTypeCheck = require('../../models/finance_payment_type_check');
 const FinanceApiConfig = require('../../models/finance_api_config');
-const jwt = require('jsonwebtoken');
+const fs = require('fs');
+const multer = require('multer');
+const path = require('path');
+const { requireApiLogin, findMemberGroup } = require('../../Utils/apiAuth');
+const { getGroupFiscalStartMonth, loadReceiptCategoryList, analyzeReceiptFile, saveReceipt } = require('../../Utils/receipt/service');
+const { getFiscalYearForDate } = require('../../Utils/fiscalYear');
 
 // 共通ログ
 router.use((req, res, next) => {
@@ -30,38 +35,109 @@ router.get('/config', async (req, res, next) => {
   }
 });
 
-const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret';
-
 // 認証チェック（セッション or Bearer）
-async function requireLogin(req, res, next) {
-  if (req.user && req.user._id) return next();
+router.use(requireApiLogin);
 
-  const authHeader = String(req.headers.authorization || '');
-  if (!authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'unauthorized', message: 'ログインが必要です' });
+/**
+ * レシート読み取り（iOS アプリ用。Web の /finance/ocrNew・/finance/receipt/create と同じ処理）
+ * GET  /api/finance/receipt/categories?group=GROUP_ID&year=YYYY  予算項目（支出項目）の一覧
+ * POST /api/finance/receipt/analyze  multipart: image, group     画像を解析
+ * POST /api/finance/receipt          JSON                         確認した明細を保存
+ */
+const receiptUpload = multer({
+  dest: path.join(__dirname, '../../public/uploads/receipts'),
+  limits: { fileSize: 15 * 1024 * 1024, files: 1 },
+  fileFilter: (req, file, cb) => {
+    // iOS は HEIC を application/octet-stream で送ることがあるので拡張子でも受け付ける
+    const ok = /^image\/(jpeg|png|heic|heif)$/i.test(file.mimetype)
+      || /\.(jpe?g|png|hei[cf])$/i.test(file.originalname || '');
+    if (ok) return cb(null, true);
+    const err = new Error('JPEG・PNG・HEIC の画像を指定してください。');
+    err.code = 'INVALID_FILE_TYPE';
+    cb(err);
   }
+});
 
-  const token = authHeader.slice('Bearer '.length).trim();
+const receiptImageUpload = (req, res, next) => {
+  receiptUpload.single('image')(req, res, (err) => {
+    if (!err) return next();
+    const message = err.code === 'LIMIT_FILE_SIZE'
+      ? '画像は15MBまでです。'
+      : (err.code === 'INVALID_FILE_TYPE' ? err.message : '画像を受け取れませんでした。');
+    return res.status(400).json({ success: false, error: 'invalid_image', message });
+  });
+};
+
+const forbiddenGroup = (res) => res.status(403).json({ error: 'forbidden_group', message: 'このグループの家計簿を使う権限がありません' });
+
+router.get('/receipt/categories', async (req, res, next) => {
   try {
-    const payload = jwt.verify(token, JWT_SECRET);
-    const userId = payload?.sub;
-    if (!userId) {
-      return res.status(401).json({ error: 'unauthorized', message: '認証に失敗しました' });
-    }
+    const groupId = String(req.query.group || '').trim();
+    if (!groupId) return res.status(400).json({ error: 'missing_group', message: 'group は必須です' });
+    const group = await findMemberGroup(groupId, req.user._id);
+    if (!group) return forbiddenGroup(res);
 
-    const user = await User.findById(userId).lean();
-    if (!user) {
-      return res.status(401).json({ error: 'unauthorized', message: '認証に失敗しました' });
+    let year = String(req.query.year || '').trim();
+    if (!/^\d{4}$/.test(year)) {
+      const startMonth = await getGroupFiscalStartMonth(groupId);
+      year = String(getFiscalYearForDate(new Date(), startMonth) ?? new Date().getFullYear());
     }
-
-    req.user = user;
-    return next();
+    const { useCategories, categories } = await loadReceiptCategoryList(groupId, year);
+    res.json({ year, useCategories, categories });
   } catch (err) {
-    return res.status(401).json({ error: 'unauthorized', message: '認証に失敗しました' });
+    next(err);
   }
-}
+});
 
-router.use(requireLogin);
+router.post('/receipt/analyze', receiptImageUpload, async (req, res, next) => {
+  const filePath = req.file?.path;
+  try {
+    const groupId = String(req.body?.group || '').trim();
+    if (!groupId) {
+      if (filePath) fs.unlink(filePath, () => {});
+      return res.status(400).json({ success: false, error: 'missing_group', message: 'group は必須です' });
+    }
+    const group = await findMemberGroup(groupId, req.user._id);
+    if (!group) {
+      if (filePath) fs.unlink(filePath, () => {});
+      return forbiddenGroup(res);
+    }
+    const { status, body } = await analyzeReceiptFile({ filePath, groupId, source: 'api' });
+    res.status(status).json(body);
+  } catch (err) {
+    if (filePath) fs.unlink(filePath, () => {});
+    next(err);
+  }
+});
+
+router.post('/receipt', async (req, res, next) => {
+  try {
+    const { group, date, storeName, paymentType, payment_type, amount, memo, externalTax, items } = req.body || {};
+    const groupId = String(group || '').trim();
+    if (!groupId) return res.status(400).json({ error: 'missing_group', message: 'group は必須です' });
+    if (!(await findMemberGroup(groupId, req.user._id))) return forbiddenGroup(res);
+
+    const saved = await saveReceipt({
+      groupId,
+      userId: req.user._id,
+      date,
+      storeName,
+      paymentType: paymentType ?? payment_type,
+      amount,
+      memo,
+      receipt: { items, externalTax }
+    });
+    if (!saved.ok) {
+      const { ok, status, ...body } = saved;
+      return res.status(status).json(body);
+    }
+    res.status(201).json({
+      created: saved.docs.map(doc => ({ id: String(doc._id), category: doc.expense_item, amount: Number(doc.amount || 0) }))
+    });
+  } catch (err) {
+    next(err);
+  }
+});
 
 /**
  * POST /api/finance/config
@@ -154,6 +230,11 @@ router.get('/masters', async (req, res, next) => {
 
     const group = await Group.findById(groupId).lean();
     if (!group) return res.status(404).json({ error: 'not_found', message: 'グループが見つかりません' });
+    // 自分が所属しているグループの予算項目・メンバーだけを返す
+    const groupMemberIds = Array.isArray(group.members) ? group.members.map(String) : [];
+    if (!groupMemberIds.includes(String(userIdRaw))) {
+      return res.status(403).json({ error: 'forbidden', message: 'グループ権限がありません' });
+    }
 
     const [budgetsDocs, itemsDocs, paymentDocs] = await Promise.all([
       Budget.find({ group: groupId, ...yearQuery }).sort({ display_order: 1, expense_item: 1 }).lean(),
@@ -676,6 +757,9 @@ router.get('/sub-tags', async (req, res, next) => {
     if (!groupId) {
       return res.status(400).json({ error: 'missing_params', message: 'group は必須です' });
     }
+    if (!(await findMemberGroup(groupId, req.user._id))) {
+      return res.status(403).json({ error: 'forbidden', message: 'グループ権限がありません' });
+    }
 
     const normalizedGroupId = mongoose.Types.ObjectId.isValid(groupId)
       ? new mongoose.Types.ObjectId(groupId)
@@ -714,6 +798,9 @@ router.get('/', async (req, res, next) => {
 
     if (!groupId) {
       return res.status(400).json({ error: 'missing_params', message: 'group は必須です' });
+    }
+    if (!(await findMemberGroup(groupId, userId))) {
+      return res.status(403).json({ error: 'forbidden', message: 'グループ権限がありません' });
     }
 
     const query = { group: groupId };
@@ -776,6 +863,11 @@ router.post('/', async (req, res, next) => {
 
     if (!group || !date || typeof amount !== 'number') {
       return res.status(400).json({ error: 'missing_fields', message: 'group, date, amount は必須です' });
+    }
+
+    // 自分が所属しているグループにだけ登録できる
+    if (!(await findMemberGroup(group, userId))) {
+      return res.status(403).json({ error: 'forbidden', message: 'グループ権限がありません' });
     }
 
     const d = new Date(date);

@@ -1,0 +1,298 @@
+// レシートの読み取りと保存（Web の画面と iOS 向け API で共通）
+//  - loadReceiptCategoryList：明細に割り当てる予算項目（その年度のグループ共通の支出項目）
+//  - analyzeReceiptFile：画像 → Google Cloud Vision → analyzeReceipt → OCR ログ
+//  - saveReceipt：明細を検証・検算し、予算項目ごとに家計簿明細を作る（外税は「外税」項目で別に 1 件）
+const fs = require('fs');
+const mongoose = require('mongoose');
+const Finance = require('../../models/finance');
+const OCRLog = require('../../models/ocrs');
+const Group = require('../../models/groups');
+const DictEntry = require('../../models/dictentry');
+const { loadBudgetMaster } = require('../budgetMasterStore');
+const { normalizeFiscalStartMonth, getFiscalYearForDate } = require('../fiscalYear');
+const { analyzeReceipt } = require('./index');
+const { prepareReceiptImage } = require('./image');
+const { buildHistoryMap } = require('./category');
+
+const RECEIPT_TAX_CATEGORY = '外税';
+const MAX_RECEIPT_ITEMS = 300;
+// 予算項目をまだ設定していないグループ向けの、以前からの支出項目
+const LEGACY_EXPENSE_ITEMS = [
+  '副食物費', '主食費1', '主食費2', '調味料', '光熱費', '住宅・家具費',
+  '衣服費', '教育費', '交際費', '教養費', '娯楽費', '保険・衛生費',
+  '職業費', '特別費', '公共費', '車関連費', '通信費'
+];
+
+let visionClient = null;
+const getVisionClient = () => {
+  if (visionClient) return visionClient;
+  const vision = require('@google-cloud/vision');
+  visionClient = new vision.ImageAnnotatorClient();
+  return visionClient;
+};
+// テスト用：Vision を差し替える
+const setVisionClient = (client) => { visionClient = client; };
+
+const getGroupFiscalStartMonth = async (groupId) => {
+  if (!groupId || !mongoose.Types.ObjectId.isValid(String(groupId))) return 1;
+  const group = await Group.findById(groupId).select('financeFiscalStartMonth').lean();
+  return normalizeFiscalStartMonth(group?.financeFiscalStartMonth);
+};
+
+const fiscalYearOf = (date, startMonth) => getFiscalYearForDate(date, startMonth) ?? date.getFullYear();
+
+const loadReceiptCategoryList = async (groupId, year) => {
+  const master = await loadBudgetMaster(groupId, year);
+  let categories = master.items.map(row => ({
+    name: row.item,
+    group: master.use_categories ? (row.category || '') : '',
+    description: row.description || ''
+  }));
+  if (categories.length === 0) {
+    categories = LEGACY_EXPENSE_ITEMS.map(name => ({ name, group: '', description: '' }));
+  }
+  return {
+    useCategories: master.use_categories === true && categories.some(c => c.group),
+    categories: categories.filter(c => c.name !== RECEIPT_TAX_CATEGORY)
+  };
+};
+
+const loadReceiptCategories = async (groupId, year) => (await loadReceiptCategoryList(groupId, year)).categories;
+
+// このグループで過去に明細へ付けた予算項目（商品名 → 予算項目）
+const loadReceiptHistory = async (groupId, categoryNames) => {
+  if (!mongoose.Types.ObjectId.isValid(String(groupId))) return new Map();
+  const rows = await Finance.aggregate([
+    { $match: { group: new mongoose.Types.ObjectId(String(groupId)), 'tags.0': { $exists: true } } },
+    { $sort: { date: -1, _id: -1 } },
+    { $limit: 3000 },
+    { $unwind: '$tags' },
+    { $project: { _id: 0, name: '$tags.name', category: '$tags.category' } }
+  ]);
+  return buildHistoryMap(rows, new Set(categoryNames));
+};
+
+const toAnalyzeResponse = (result) => ({
+  success: true,
+  storeName: result.storeName,
+  date: result.date,
+  amount: result.total,
+  taxMode: result.taxMode,
+  externalTax: result.externalTax,
+  taxBreakdown: result.taxBreakdown,
+  taxSourceLabel: result.taxSourceLabel,
+  items: result.items.map(item => ({
+    name: item.name,
+    quantity: item.quantity,
+    unitPrice: item.unitPrice,
+    amount: item.amount,
+    discount: item.discount,
+    price: item.price,
+    taxRate: item.taxRate,
+    category: item.category,
+    categorySource: item.categorySource,
+    confidence: item.confidence,
+    note: item.note,
+    source: item.source,
+    isDiscount: Boolean(item.isDiscount)
+  })),
+  itemTotal: result.itemTotal,
+  computedTotal: result.computedTotal,
+  difference: result.difference,
+  isConsistent: result.isConsistent,
+  warnings: result.warnings,
+  lines: result.lines
+});
+
+// 画像ファイルを読み取る。アップロードされたファイルは必ず消す。
+// 戻り値は { status, body }（body は画面・API にそのまま返す JSON）
+const analyzeReceiptFile = async ({ filePath, groupId, source = 'web', analyze = analyzeReceipt }) => {
+  const cleanup = () => { if (filePath) fs.unlink(filePath, () => {}); };
+  if (!filePath) {
+    return { status: 400, body: { success: false, error: 'missing_image', message: 'レシート画像が見つかりません' } };
+  }
+
+  let imageBuffer;
+  try {
+    imageBuffer = await prepareReceiptImage(filePath);
+  } catch (err) {
+    console.error('❌ レシート画像の変換に失敗:', err);
+    return { status: 400, body: { success: false, error: 'invalid_image', message: '画像を読み込めませんでした。JPEG・PNG・HEIC の画像を指定してください。' } };
+  } finally {
+    cleanup();
+  }
+
+  try {
+    const fiscalStartMonth = await getGroupFiscalStartMonth(groupId);
+    const year = fiscalYearOf(new Date(), fiscalStartMonth);
+    const categories = await loadReceiptCategories(groupId, year);
+    const categoryNames = categories.map(c => c.name);
+    const [visionResult, history, dictionary] = await Promise.all([
+      getVisionClient().documentTextDetection({ image: { content: imageBuffer } }),
+      loadReceiptHistory(groupId, categoryNames),
+      DictEntry.find({}).select('word category').lean()
+    ]);
+    const textAnnotations = visionResult?.[0]?.textAnnotations || [];
+    const ocrText = textAnnotations[0]?.description || '';
+    if (!ocrText.trim()) {
+      return { status: 200, body: { success: false, error: 'no_text', message: '文字を読み取れませんでした。明るい場所で、レシート全体が入るように撮影してください。' } };
+    }
+
+    const result = await analyze({ textAnnotations, imageBuffer, categories, history, dictionary });
+
+    try {
+      await OCRLog.create({
+        content: ocrText,
+        group: mongoose.Types.ObjectId.isValid(String(groupId)) ? groupId : undefined,
+        extracted: {
+          storeName: result.storeName || '',
+          amount: result.total ? String(result.total) : '',
+          date: result.date || ''
+        },
+        corrected: {
+          storeName: result.storeName,
+          amount: result.total ? String(result.total) : '',
+          date: result.date,
+          tags: result.items.map(item => ({ name: item.name, category: item.category, gptCategory: item.categorySource, price: item.price }))
+        },
+        analysis: {
+          source,
+          lines: result.lines,
+          items: result.items,
+          taxMode: result.taxMode,
+          externalTax: result.externalTax,
+          taxSource: result.taxSource,
+          itemTotal: result.itemTotal,
+          total: result.total,
+          difference: result.difference,
+          isConsistent: result.isConsistent,
+          warnings: result.warnings,
+          attempts: result.attempts,
+          elapsedMs: result.elapsedMs
+        }
+      });
+    } catch (logErr) {
+      console.error('OCRログの保存に失敗:', logErr.message);
+    }
+
+    return { status: 200, body: toAnalyzeResponse(result) };
+  } catch (err) {
+    console.error('❌ OCR処理に失敗:', err);
+    return { status: 500, body: { success: false, error: 'analyze_failed', message: 'レシートの読み取りに失敗しました。時間をおいてもう一度お試しください。' } };
+  }
+};
+
+// 保存する明細（画面の JSON 文字列、または API のオブジェクト）を検証する
+const parseReceiptSubmission = (raw, allowedCategories) => {
+  let data = raw;
+  if (typeof raw === 'string') {
+    try { data = JSON.parse(raw); } catch (e) { data = null; }
+  }
+  if (!data || !Array.isArray(data.items)) return { error: '明細がありません' };
+  if (data.items.length > MAX_RECEIPT_ITEMS) return { error: `明細は${MAX_RECEIPT_ITEMS}件までです` };
+  const toInt = (v) => Math.round(Number(String(v ?? '').replace(/,/g, '')));
+  const items = [];
+  for (const row of data.items) {
+    const name = String(row?.name || '').trim().slice(0, 100);
+    const category = String(row?.category || '').trim();
+    const price = toInt(row?.price);
+    if (!name && !price) continue;
+    if (!name) return { error: '商品名が空の明細があります' };
+    if (!Number.isFinite(price)) return { error: `「${name}」の金額が数値ではありません` };
+    if (!allowedCategories.has(category)) return { error: `「${name}」の予算項目を選んでください` };
+    const quantity = Number(row?.quantity);
+    const unitPrice = toInt(row?.unitPrice ?? row?.unit_price);
+    const discount = Math.abs(toInt(row?.discount)) || 0;
+    items.push({
+      name,
+      category,
+      price,
+      quantity: Number.isFinite(quantity) && quantity > 0 ? quantity : 1,
+      unit_price: Number.isFinite(unitPrice) ? unitPrice : price,
+      discount
+    });
+  }
+  if (items.length === 0) return { error: '明細がありません' };
+  const externalTax = Math.max(0, toInt(data.externalTax) || 0);
+  return { items, externalTax };
+};
+
+// 明細を保存する。成功は { ok: true, docs }、失敗は { ok: false, status, error, message, ... }
+const saveReceipt = async ({ groupId, userId, date, storeName, paymentType, amount, memo, receipt }) => {
+  const fail = (status, error, message, extra = {}) => ({ ok: false, status, error, message, ...extra });
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) || Number.isNaN(new Date(date).getTime())) {
+    return fail(400, 'invalid_date', '支払日を入力してください');
+  }
+  const payment = String(paymentType || '').trim();
+  if (!payment || payment === 'Please Choice') {
+    return fail(400, 'missing_payment_type', '支払種別を選択してください');
+  }
+
+  // 支払日の年度と今年度の、どちらの予算項目でも受け付ける（年度をまたいだ入力のため）
+  const fiscalStartMonth = await getGroupFiscalStartMonth(groupId);
+  const jsDate = new Date(date);
+  const [dateYearCategories, currentYearCategories] = await Promise.all([
+    loadReceiptCategories(groupId, fiscalYearOf(jsDate, fiscalStartMonth)),
+    loadReceiptCategories(groupId, fiscalYearOf(new Date(), fiscalStartMonth))
+  ]);
+  const allowed = new Set([...dateYearCategories, ...currentYearCategories].map(c => c.name));
+  const submission = parseReceiptSubmission(receipt, allowed);
+  if (submission.error) {
+    return fail(400, 'invalid_items', `保存できません。${submission.error}`);
+  }
+
+  // 合計の検算：明細（値引き後）＋外税 ＝ レシート合計
+  const totalAmount = Math.round(Number(amount));
+  const itemTotal = submission.items.reduce((sum, item) => sum + item.price, 0);
+  const computedTotal = itemTotal + submission.externalTax;
+  if (!Number.isFinite(totalAmount) || totalAmount <= 0 || totalAmount !== computedTotal) {
+    return fail(422, 'receipt_total_mismatch',
+      `保存できません。合計金額(${Number.isFinite(totalAmount) ? totalAmount : 0}円)と明細合計＋外税(${computedTotal}円)が一致していません。`,
+      { totalAmount: Number.isFinite(totalAmount) ? totalAmount : null, computedTotal, difference: Number.isFinite(totalAmount) ? totalAmount - computedTotal : null });
+  }
+
+  // 予算項目ごとに 1 件の家計簿明細にまとめ、商品はタグとして持たせる
+  const grouped = new Map();
+  submission.items.forEach((item) => {
+    if (!grouped.has(item.category)) grouped.set(item.category, []);
+    grouped.get(item.category).push(item);
+  });
+  if (submission.externalTax > 0) {
+    grouped.set(RECEIPT_TAX_CATEGORY, [
+      ...(grouped.get(RECEIPT_TAX_CATEGORY) || []),
+      { name: RECEIPT_TAX_CATEGORY, category: RECEIPT_TAX_CATEGORY, price: submission.externalTax, quantity: 1, unit_price: submission.externalTax, discount: 0 }
+    ]);
+  }
+
+  const now = new Date();
+  const docs = [...grouped.entries()].map(([category, tags]) => ({
+    date,
+    cf: '支出',
+    content: String(storeName || '').trim(),
+    expense_item: category,
+    amount: tags.reduce((sum, tag) => sum + tag.price, 0),
+    payment_type: payment,
+    month: jsDate.getMonth() + 1,
+    day: jsDate.getDate(),
+    user: new mongoose.Types.ObjectId(String(userId)),
+    group: groupId,
+    tags,
+    entry_date: now,
+    memo: String(memo || '')
+  }));
+
+  const created = await Finance.insertMany(docs);
+  return { ok: true, docs: created };
+};
+
+module.exports = {
+  RECEIPT_TAX_CATEGORY,
+  getGroupFiscalStartMonth,
+  loadReceiptCategoryList,
+  loadReceiptCategories,
+  loadReceiptHistory,
+  analyzeReceiptFile,
+  parseReceiptSubmission,
+  saveReceipt,
+  setVisionClient
+};
