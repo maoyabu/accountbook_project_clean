@@ -1,6 +1,6 @@
 const express = require('express');
-const mongoose = require('mongoose');
-const { categoryFields, cleanOptions, validDate, validateValues, payloadFromValues } = require('../Utils/financeCompactState');
+const { categoryFields, validDate } = require('../Utils/financeCompactState');
+const { createFinanceEntryService } = require('../Utils/financeEntryService');
 module.exports = function createCompactRouter(deps) {
   const { isLoggedIn, getFinanceEditableGroupsForUser, buildFinanceFormOptions, getGroupFiscalStartMonth,
     resolveFiscalYearForValue, buildDuplicateQuery, sanitizeReturnPath, logAction } = deps;
@@ -10,31 +10,9 @@ module.exports = function createCompactRouter(deps) {
   const router = express.Router();
   const idOf = value => String(value?._id || value || '');
   const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
-  async function context(req, groupId, userId, date, preserve = null, allowFallback = false) {
-    const actor = await getFinanceEditableGroupsForUser(req.user._id);
-    if (!actor.availableGroupIds.has(groupId)) { const err = new Error('このグループを利用できません'); err.status = 403; throw err; }
-    const fiscalStart = await getGroupFiscalStartMonth(groupId);
-    const options = await buildFinanceFormOptions({ groupId, userId, year: resolveFiscalYearForValue(date, fiscalStart), preserveValues: preserve });
-    // Do not retain a previous user from outside the selected group.
-    const users = options.allUsers.filter(user => Array.isArray(user.groups) ? user.groups.some(group => idOf(group) === groupId) : true);
-    if (allowFallback && !users.some(user => idOf(user) === userId)) userId = idOf(users.find(user => idOf(user) === idOf(req.user)) || users[0]);
-    if (!users.some(user => idOf(user) === userId)) { const err = new Error('このグループの使用者を選んでください'); err.status = 400; throw err; }
-    const payments = await PaymentItem.find({ group: groupId, user: userId }).sort({ display_order: 1, paymentItem: 1 });
-    return {
-      userId,
-      groups: actor.availableGroups.map(group => ({ id: idOf(group), name: group.group_name })),
-      users: users.map(user => ({ id: idOf(user), name: user.displayname || user.username })),
-      categories: { 支出: cleanOptions(options.ex_cfs), 収入: cleanOptions(options.in_items), 控除: cleanOptions(options.dedu_cfs), 貯蓄: cleanOptions(options.saving_cfs) },
-      payments: cleanOptions(payments.map(item => item.paymentItem)), commonTags: options.common_tags || []
-    };
-  }
-  async function editable(req, id) {
-    if (!mongoose.Types.ObjectId.isValid(id)) { const err = new Error('無効な明細IDです'); err.status = 400; throw err; }
-    const finance = await Finance.findById(id);
-    const actor = await getFinanceEditableGroupsForUser(req.user._id);
-    if (!finance || !actor.availableGroupIds.has(idOf(finance.group))) { const err = new Error('この明細を編集できません'); err.status = 403; throw err; }
-    return finance;
-  }
+  const service = deps.entryService || createFinanceEntryService({ ...deps, Finance, PaymentItem });
+  const context = (req, ...args) => service.context(req.user, ...args);
+  const editable = (req, id) => service.editable(req.user, id);
   function sendError(res, err) { return res.status(err.status || 500).json({ ok: false, message: err.status ? err.message : '処理に失敗しました。入力内容を保持したまま再度お試しください' }); }
   router.post('/budget/entry-mode', isLoggedIn, wrap(async (req, res) => {
     const mode = req.body.financeEntryMode;
@@ -111,27 +89,11 @@ module.exports = function createCompactRouter(deps) {
   async function save(req, res) {
     try {
       const original = req.params.id ? await editable(req, req.params.id) : null;
-      const copy = original && req.body.copy === true;
       const values = { ...(req.body.values || {}) };
       if (!original) { values.groupId = idOf(req.session.activeGroupId); values.userId = idOf(req.user); }
-      if (!validDate(values.date)) return res.status(400).json({ ok: false, errors: { date: '有効な年月日を入力してください' } });
-      const sameContext = original && idOf(original.group) === values.groupId && idOf(original.user) === values.userId;
-      const options = await context(req, values.groupId, values.userId, values.date, sameContext ? original.toObject() : null);
-      const errors = validateValues(values, options);
-      if (Object.keys(errors).length) return res.status(400).json({ ok: false, errors });
-      const payload = { ...payloadFromValues(values, req.user.financeTagRegistrationEnabled === true && req.user.financeTagInputEnabled === true), user: values.userId, group: values.groupId };
-      const duplicateQuery = buildDuplicateQuery(payload);
-      if (original && !copy) duplicateQuery._id = { $ne: original._id };
-      if (!req.body.confirmDuplicate && await Finance.findOne(duplicateQuery)) return res.status(409).json({ ok: false, duplicate: true, message: '同じ内容の入力があります。この内容で保存しますか？' });
-      let saved;
-      if (original && !copy) {
-        Object.assign(original, payload, { update_date: new Date() });
-        saved = await original.save();
-      } else {
-        saved = await new Finance({ ...payload, entry_date: new Date(), update_date: new Date(), tags: [], memo: copy ? original.memo || '' : '' }).save();
-      }
-      await logAction({ req, action: original ? (copy ? '複製' : '更新') : '登録', target: '家計簿' });
-      res.json({ ok: true, id: idOf(saved), continueUrl: `/finance/entry?from=${encodeURIComponent(idOf(saved))}` });
+      const { status, body } = await service.save({ req, values, original, copy: Boolean(original) && req.body.copy === true, confirmDuplicate: Boolean(req.body.confirmDuplicate) });
+      if (!body.ok) return res.status(status).json(body);
+      res.json({ ...body, continueUrl: `/finance/entry?from=${encodeURIComponent(body.id)}` });
     } catch (err) { sendError(res, err); }
   }
   router.post('/entry-step', isLoggedIn, save);

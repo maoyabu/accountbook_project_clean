@@ -15,6 +15,7 @@ const path = require('path');
 const { requireApiLogin, findMemberGroup } = require('../../Utils/apiAuth');
 const { getGroupFiscalStartMonth, loadReceiptCategoryList, analyzeReceiptFile, saveReceipt } = require('../../Utils/receipt/service');
 const { getFiscalYearForDate } = require('../../Utils/fiscalYear');
+const { getFinanceEntryService, validDate, todayInTokyo, tagEnabledFor } = require('../../Utils/financeEntryService');
 
 // 共通ログ
 router.use((req, res, next) => {
@@ -136,6 +137,65 @@ router.post('/receipt', async (req, res, next) => {
     });
   } catch (err) {
     next(err);
+  }
+});
+
+/**
+ * 新規登録（iOS アプリのステップ方式・会話形式用。Web の /finance/entry-step と同じ処理）
+ * GET  /api/finance/entry/options?group=GROUP_ID&date=YYYY-MM-DD  選択肢と設定
+ * POST /api/finance/entry  JSON { group, values, confirmDuplicate }  登録
+ * 使用者はログイン中のユーザーに固定する。
+ */
+const entryError = (res, err, next) => {
+  if (err?.code === 'forbidden_group') return forbiddenGroup(res);
+  if (err?.status === 400) return res.status(400).json({ ok: false, error: err.code || 'bad_request', message: err.message });
+  return next(err);
+};
+
+router.get('/entry/options', async (req, res, next) => {
+  try {
+    const groupId = String(req.query.group || '').trim();
+    if (!groupId) return res.status(400).json({ ok: false, error: 'missing_group', message: 'group は必須です' });
+    const date = req.query.date === undefined || req.query.date === '' ? todayInTokyo() : String(req.query.date);
+    if (!validDate(date)) return res.status(400).json({ ok: false, error: 'invalid_date', message: '有効な日付を入力してください' });
+    const service = getFinanceEntryService();
+    const options = await service.context(req.user, groupId, String(req.user._id), date);
+    res.json({
+      ok: true,
+      date,
+      userId: options.userId,
+      categories: options.categories,
+      payments: options.payments,
+      commonTags: options.commonTags,
+      settings: {
+        tagEnabled: tagEnabledFor(req.user),
+        entryMode: req.user.financeEntryMode === 'list' ? 'list' : 'step'
+      }
+    });
+  } catch (err) {
+    entryError(res, err, next);
+  }
+});
+
+router.post('/entry', async (req, res, next) => {
+  try {
+    const { group, values, confirmDuplicate } = req.body || {};
+    const groupId = String(group || '').trim();
+    if (!groupId) return res.status(400).json({ ok: false, error: 'missing_group', message: 'group は必須です' });
+    if (!values || typeof values !== 'object' || Array.isArray(values)) {
+      return res.status(400).json({ ok: false, error: 'missing_values', message: 'values は必須です' });
+    }
+    const picked = {};
+    for (const key of ['date', 'cf', 'category', 'sub_tag', 'content', 'amount', 'payment_type']) picked[key] = values[key];
+    const service = getFinanceEntryService();
+    const { status, body } = await service.save({
+      req,
+      values: { ...picked, groupId, userId: String(req.user._id) },
+      confirmDuplicate: confirmDuplicate === true
+    });
+    res.status(body.ok ? 201 : status).json(body);
+  } catch (err) {
+    entryError(res, err, next);
   }
 });
 

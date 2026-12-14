@@ -57,6 +57,7 @@ const {
 } = require('../Utils/financeQuickMenu');
 const { fetchPublishedInfosForGroup } = require('../Utils/infoDelivery');
 const { loadBudgetMaster } = require('../Utils/budgetMasterStore');
+const { registerFinanceEntryService } = require('../Utils/financeEntryService');
 
 // 必要なモジュール
 const multer = require('multer');
@@ -598,7 +599,9 @@ router.use((req, res, next) => {
   next();
 });
 
-router.use(require('./financeCompact')({ isLoggedIn, getFinanceEditableGroupsForUser, buildFinanceFormOptions, getGroupFiscalStartMonth, resolveFiscalYearForValue, buildDuplicateQuery, sanitizeReturnPath, logAction }));
+// 新規登録・修正の共通処理。iOS 向け API（routes/api/apiFinance.js）も同じものを使う
+const financeEntryService = registerFinanceEntryService({ getFinanceEditableGroupsForUser, buildFinanceFormOptions, getGroupFiscalStartMonth, resolveFiscalYearForValue, buildDuplicateQuery, logAction, Finance, PaymentItem });
+router.use(require('./financeCompact')({ isLoggedIn, getFinanceEditableGroupsForUser, buildFinanceFormOptions, getGroupFiscalStartMonth, resolveFiscalYearForValue, buildDuplicateQuery, sanitizeReturnPath, logAction, entryService: financeEntryService }));
 
 router.get('/search', isLoggedIn, async (req, res) => {
   const activeGroupId = req.session.activeGroupId;
