@@ -16,6 +16,7 @@ const PersonalBudget = require('../models/finance_ex_budget_personal');
 const PersonalItem = require('../models/finance_items_personal');
 const PaymentItem = require('../models/paymentItems');
 const { loadReceiptCategories, analyzeReceiptFile, saveReceipt } = require('../Utils/receipt/service');
+const { getReceiptAiView } = require('../Utils/receipt/aiSettings');
 const { scheduleCron } = require('../Utils/cronSchedule');
 const Group = require('../models/groups');
 const FinanceBudgetNotice = require('../models/finance_budget_notice');
@@ -3302,9 +3303,10 @@ router.get('/receipt/new', isLoggedIn, async (req, res) => {
     const fiscalStartMonth = await getGroupFiscalStartMonth(activeGroupId);
     const yearForItems = getCurrentFiscalYear(fiscalStartMonth);
     await loadCfItems(req, yearForItems, fiscalStartMonth);
-    const [currentUser, receiptCategories] = await Promise.all([
+    const [currentUser, receiptCategories, receiptAi] = await Promise.all([
       FinanceUser.findById(req.user._id),
-      loadReceiptCategories(activeGroupId, yearForItems)
+      loadReceiptCategories(activeGroupId, yearForItems),
+      getReceiptAiView(req.user._id)
     ]);
 
     res.render('receipt/new', {
@@ -3313,20 +3315,21 @@ router.get('/receipt/new', isLoggedIn, async (req, res) => {
         activeGroupId,
         pay_cfs: global.pay_cfs,
         receiptCategories,
+        receiptAi,
         memo: ''
     });
 });
 
 // レシートの読み取り・保存の処理は Utils/receipt/service.js（iOS 向け API と共通）
 
-// レシート画像の読み取り（Google Cloud Vision → 行の復元 → AI で明細化 → 検算 → 予算項目の割り当て）
+// レシート画像の読み取り（文字認識 → 行の復元 → AI で明細化 → 検算 → 予算項目の割り当て）。AI は利用者が設定画面で登録したもの
 router.post('/ocrNew', isLoggedIn, upload.single('receiptImage'), async (req, res) => {
   const groupId = req.session.activeGroupId;
   if (!groupId) {
     if (req.file?.path) fs.unlink(req.file.path, () => {});
     return res.status(400).json({ success: false, message: 'アクティブなグループが選択されていません' });
   }
-  const { status, body } = await analyzeReceiptFile({ filePath: req.file?.path, groupId, source: 'web' });
+  const { status, body } = await analyzeReceiptFile({ filePath: req.file?.path, groupId, userId: req.user._id, source: 'web' });
   res.status(status).json(body);
 });
 

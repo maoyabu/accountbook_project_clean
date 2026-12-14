@@ -36,6 +36,13 @@
         target="_blank" rel="noopener" class="page-guide-link">ガイド</a></div>
     </div>
     <div class="card-body">
+      <% if (!receiptAi || !receiptAi.isReady) { %>
+      <div class="alert alert-warning mb-0" role="alert" id="receiptAiNotice">
+        <p class="mb-2"><strong>レシートからの読み取りは、まだ使えません。</strong></p>
+        <p class="mb-2">この機能は、ご自身で契約している AI（OpenAI・Gemini・Claude のいずれか）と、文字認識（Google Cloud Vision。使わない設定も可）の API キーを使って読み取ります。設定画面で使う AI と API キーを登録すると使えるようになります。</p>
+        <a href="/setting?section=receipt-ai" class="btn btn-primary btn-sm">レシート読み取りの AI を設定する</a>
+      </div>
+      <% } else { %>
       <form action="/finance/receipt/create" method="POST" id="receiptForm">
         <div class="mb-3 notice-upload-panel">
           <label for="receiptImage" class="form-label">レシート画像を指定して読み取る</label>
@@ -148,11 +155,14 @@
           <button type="submit" id="receiptSaveButton" class="btn btn-primary" style="width: 60%;" disabled>保存</button>
         </div>
       </form>
+      <% } %>
     </div>
   </div>
 </div>
 
+<% if (receiptAi && receiptAi.isReady) { %>
 <script>
   window.RECEIPT_CATEGORIES = <%- JSON.stringify(receiptCategories || []).replace(/</g, '\\u003c') %>;
 </script>
 <script src="/js/receiptReader.js"></script>
+<% } %>

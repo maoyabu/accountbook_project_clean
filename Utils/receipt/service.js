@@ -1,6 +1,7 @@
 // レシートの読み取りと保存（Web の画面と iOS 向け API で共通）
 //  - loadReceiptCategoryList：明細に割り当てる予算項目（その年度のグループ共通の支出項目）
-//  - analyzeReceiptFile：画像 → Google Cloud Vision → analyzeReceipt → OCR ログ
+//  - analyzeReceiptFile：画像 → 文字認識（利用者の設定）→ analyzeReceipt（利用者の AI）→ OCR ログ
+//    AI を設定していない利用者は読み取れない（サーバーの環境変数のキーは使わない）
 //  - saveReceipt：明細を検証・検算し、予算項目ごとに家計簿明細を作る（外税は「外税」項目で別に 1 件）
 const fs = require('fs');
 const mongoose = require('mongoose');
@@ -10,7 +11,9 @@ const Group = require('../../models/groups');
 const DictEntry = require('../../models/dictentry');
 const { loadBudgetMaster } = require('../budgetMasterStore');
 const { normalizeFiscalStartMonth, getFiscalYearForDate } = require('../fiscalYear');
-const { analyzeReceipt } = require('./index');
+const { analyzeReceipt, aiFailureMessage } = require('./index');
+const { recognizeText } = require('./ocr');
+const { loadReceiptAiConfig } = require('./aiSettings');
 const { prepareReceiptImage } = require('./image');
 const { buildHistoryMap } = require('./category');
 
@@ -23,15 +26,21 @@ const LEGACY_EXPENSE_ITEMS = [
   '職業費', '特別費', '公共費', '車関連費', '通信費'
 ];
 
-let visionClient = null;
-const getVisionClient = () => {
-  if (visionClient) return visionClient;
-  const vision = require('@google-cloud/vision');
-  visionClient = new vision.ImageAnnotatorClient();
-  return visionClient;
+const AI_NOT_CONFIGURED = {
+  success: false,
+  error: 'ai_not_configured',
+  message: 'レシートからの読み取りを使うには、設定画面で「文字認識」と「明細化」に使う AI と API キーを登録してください。'
 };
-// テスト用：Vision を差し替える
-const setVisionClient = (client) => { visionClient = client; };
+
+const ocrFailureBody = (err) => {
+  if (err?.code === 'invalid_api_key') {
+    return { success: false, error: 'ocr_invalid_key', message: '文字認識（Google Cloud Vision）の API キーが使えませんでした。設定画面でキーと、Cloud Vision API が有効になっているかを確認してください。' };
+  }
+  if (err?.code === 'quota') {
+    return { success: false, error: 'ocr_quota', message: '文字認識（Google Cloud Vision）の利用上限に達しました。Google Cloud の利用状況を確認してください。' };
+  }
+  return { success: false, error: 'ocr_failed', message: '文字認識に失敗しました。時間をおいてもう一度お試しください。' };
+};
 
 const getGroupFiscalStartMonth = async (groupId) => {
   if (!groupId || !mongoose.Types.ObjectId.isValid(String(groupId))) return 1;
@@ -106,8 +115,27 @@ const toAnalyzeResponse = (result) => ({
 
 // 画像ファイルを読み取る。アップロードされたファイルは必ず消す。
 // 戻り値は { status, body }（body は画面・API にそのまま返す JSON）
-const analyzeReceiptFile = async ({ filePath, groupId, source = 'web', analyze = analyzeReceipt }) => {
+const analyzeReceiptFile = async ({
+  filePath,
+  groupId,
+  userId,
+  source = 'web',
+  analyze = analyzeReceipt,
+  loadConfig = loadReceiptAiConfig,
+  ocr = recognizeText
+}) => {
   const cleanup = () => { if (filePath) fs.unlink(filePath, () => {}); };
+  let aiConfig;
+  try {
+    aiConfig = await loadConfig(userId);
+  } catch (err) {
+    console.error('レシートAI設定の読み込みに失敗:', err);
+    aiConfig = null;
+  }
+  if (!aiConfig) {
+    cleanup();
+    return { status: 403, body: AI_NOT_CONFIGURED };
+  }
   if (!filePath) {
     return { status: 400, body: { success: false, error: 'missing_image', message: 'レシート画像が見つかりません' } };
   }
@@ -127,22 +155,32 @@ const analyzeReceiptFile = async ({ filePath, groupId, source = 'web', analyze =
     const year = fiscalYearOf(new Date(), fiscalStartMonth);
     const categories = await loadReceiptCategories(groupId, year);
     const categoryNames = categories.map(c => c.name);
-    const [visionResult, history, dictionary] = await Promise.all([
-      getVisionClient().documentTextDetection({ image: { content: imageBuffer } }),
+    const [ocrResult, history, dictionary] = await Promise.all([
+      ocr({ provider: aiConfig.ocr.provider, apiKey: aiConfig.ocr.apiKey, imageBuffer })
+        .then(textAnnotations => ({ textAnnotations }), error => ({ error })),
       loadReceiptHistory(groupId, categoryNames),
       DictEntry.find({}).select('word category').lean()
     ]);
-    const textAnnotations = visionResult?.[0]?.textAnnotations || [];
+    if (ocrResult.error) {
+      console.error('レシート文字認識エラー:', ocrResult.error?.message || ocrResult.error);
+      return { status: 200, body: ocrFailureBody(ocrResult.error) };
+    }
+    const textAnnotations = ocrResult.textAnnotations || [];
     const ocrText = textAnnotations[0]?.description || '';
-    if (!ocrText.trim()) {
+    const usesOcr = aiConfig.ocr.provider !== 'none';
+    if (usesOcr && !ocrText.trim()) {
       return { status: 200, body: { success: false, error: 'no_text', message: '文字を読み取れませんでした。明るい場所で、レシート全体が入るように撮影してください。' } };
     }
 
-    const result = await analyze({ textAnnotations, imageBuffer, categories, history, dictionary });
+    const result = await analyze({ textAnnotations, imageBuffer, categories, history, dictionary, aiConfig: aiConfig.analysis });
+    // 文字認識を使わない設定では、AI が失敗すると読み取れたものが何もない
+    if (!usesOcr && result.attempts?.[0]?.model === 'rules') {
+      return { status: 200, body: { success: false, error: 'analyze_failed', message: result.warnings?.[0] || aiFailureMessage(null) } };
+    }
 
     try {
       await OCRLog.create({
-        content: ocrText,
+        content: ocrText || '（文字認識なし）',
         group: mongoose.Types.ObjectId.isValid(String(groupId)) ? groupId : undefined,
         extracted: {
           storeName: result.storeName || '',
@@ -157,6 +195,8 @@ const analyzeReceiptFile = async ({ filePath, groupId, source = 'web', analyze =
         },
         analysis: {
           source,
+          ocrProvider: aiConfig.ocr.provider,
+          analysisProvider: aiConfig.analysis.provider,
           lines: result.lines,
           items: result.items,
           taxMode: result.taxMode,
@@ -293,6 +333,5 @@ module.exports = {
   loadReceiptHistory,
   analyzeReceiptFile,
   parseReceiptSubmission,
-  saveReceipt,
-  setVisionClient
+  saveReceipt
 };

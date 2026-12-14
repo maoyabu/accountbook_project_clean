@@ -10,6 +10,9 @@ const Group = require('../models/groups');
 const RegularEntry = require('../models/finance_regularEntry');
 const Log = require('../models/log'); // 上部で読み込み
 const { getSafeReferrerPath } = require('../Utils/safeRedirect');
+const { getReceiptAiView, loadReceiptAiConfig, saveReceiptAiSetting, deleteReceiptAiSetting } = require('../Utils/receipt/aiSettings');
+const { ANALYSIS_PROVIDERS, callStructured } = require('../Utils/receipt/providers');
+const { OCR_PROVIDERS, recognizeText } = require('../Utils/receipt/ocr');
 const {
     hashToken,
     normalizeEmail,
@@ -489,10 +492,14 @@ router.get('/setting', isLoggedIn, async (req,res, next) => {
       || groups.find(group => group._id.toString() === String(req.session.activeGroupId || ''))
       || groups[0]
       || null;
+    const receiptAi = await getReceiptAiView(req.user._id);
     res.render('setting', {
       page: 'setting',
       groups,
       selectedGroup,
+      receiptAi,
+      analysisProviders: ANALYSIS_PROVIDERS,
+      ocrProviders: OCR_PROVIDERS,
       settingsSection: req.query.section || (selectedGroup ? 'group-management' : 'group-list')
     });
   } catch (err) {
@@ -587,6 +594,97 @@ router.put('/profile/:id', isLoggedIn, (req, res, next) => {
       }
     })();
   });
+});
+
+// レシート読み取りに使う AI の設定（利用者ごと。API キーは暗号化して保存）
+router.post('/setting/receipt-ai', isLoggedIn, async (req, res) => {
+  try {
+    const result = await saveReceiptAiSetting(req.user._id, req.body || {});
+    if (!result.ok) {
+      req.flash('error', result.message);
+    } else if (result.view.isReady) {
+      await logAction({ req, action: '更新', target: 'レシート読み取りのAI設定' });
+      req.flash('success', 'レシート読み取りの AI 設定を保存しました。「接続を確認」で API キーが使えるか確かめられます。');
+    } else {
+      req.flash('error', '設定を保存しましたが、API キーが足りないため、レシート読み取りはまだ使えません。');
+    }
+  } catch (err) {
+    console.error('レシートAI設定の保存エラー:', err);
+    req.flash('error', err.code === 'no_secret' ? err.message : 'レシート読み取りの AI 設定を保存できませんでした');
+  }
+  res.redirect('/setting?section=receipt-ai');
+});
+
+router.delete('/setting/receipt-ai', isLoggedIn, async (req, res) => {
+  try {
+    await deleteReceiptAiSetting(req.user._id);
+    await logAction({ req, action: '削除', target: 'レシート読み取りのAI設定' });
+    req.flash('success', 'レシート読み取りの AI 設定と API キーを削除しました。');
+  } catch (err) {
+    console.error('レシートAI設定の削除エラー:', err);
+    req.flash('error', 'レシート読み取りの AI 設定を削除できませんでした');
+  }
+  res.redirect('/setting?section=receipt-ai');
+});
+
+// 保存済みの API キーで、文字認識と明細化の AI に小さな問い合わせをして、使えるかを確かめる
+const TEST_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['ok'],
+  properties: { ok: { type: 'boolean' } }
+};
+const testErrorMessage = (err) => {
+  if (err?.code === 'invalid_api_key') return 'API キーが使えません。キーが正しいか、利用が有効になっているかを確認してください。';
+  if (err?.code === 'quota') return '利用上限に達しています。契約・支払いの状況を確認してください。';
+  return `接続できませんでした（${String(err?.message || err).slice(0, 200)}）`;
+};
+
+router.post('/setting/receipt-ai/test', isLoggedIn, async (req, res) => {
+  let config;
+  try {
+    config = await loadReceiptAiConfig(req.user._id);
+  } catch (err) {
+    config = null;
+  }
+  if (!config) {
+    return res.status(400).json({ success: false, message: '先に AI と API キーを保存してください。' });
+  }
+  const results = {};
+  if (config.ocr.provider === 'none') {
+    results.ocr = { ok: true, message: '文字認識は使わない設定です。' };
+  } else {
+    try {
+      const sharp = require('sharp');
+      const image = await sharp({ create: { width: 64, height: 64, channels: 3, background: '#ffffff' } }).jpeg().toBuffer();
+      await recognizeText({ provider: config.ocr.provider, apiKey: config.ocr.apiKey, imageBuffer: image, timeoutMs: 10000 });
+      results.ocr = { ok: true, message: `${OCR_PROVIDERS[config.ocr.provider].label} に接続できました。` };
+    } catch (err) {
+      results.ocr = { ok: false, message: testErrorMessage(err) };
+    }
+  }
+  const models = [...new Set([config.analysis.model, config.analysis.retryModel].filter(Boolean))];
+  const analysisMessages = [];
+  let analysisOk = true;
+  for (const model of models) {
+    try {
+      await callStructured({
+        provider: config.analysis.provider,
+        apiKey: config.analysis.apiKey,
+        model,
+        system: '接続確認です。{"ok": true} を返してください。',
+        messages: [{ role: 'user', text: '接続確認' }],
+        schema: TEST_SCHEMA,
+        timeoutMs: 20000
+      });
+      analysisMessages.push(`${model}：接続できました。`);
+    } catch (err) {
+      analysisOk = false;
+      analysisMessages.push(`${model}：${testErrorMessage(err)}`);
+    }
+  }
+  results.analysis = { ok: analysisOk, message: analysisMessages.join(' ') };
+  res.json({ success: results.ocr.ok && results.analysis.ok, results });
 });
 
 module.exports = router;

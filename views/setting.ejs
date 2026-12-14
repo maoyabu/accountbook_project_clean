@@ -1,6 +1,6 @@
 <% layout('layouts/boilerplate') %>
 <%
-  const section = settingsSection === 'group-list' || settingsSection === 'profile' ? settingsSection : 'group-management';
+  const section = ['group-list', 'profile', 'receipt-ai'].includes(settingsSection) ? settingsSection : 'group-management';
   const isOwner = selectedGroup && String(selectedGroup.createdBy?._id || selectedGroup.createdBy) === String(currentUser._id);
   const serviceRows = [
     { key: 'allaboutme', label: 'All About me' }, { key: 'finance', label: '家計簿 / Dashboard' },
@@ -23,6 +23,7 @@
       <a href="/setting?section=profile" class="settings-nav-link <%= section === 'profile' ? 'is-active' : '' %>"><i class="fa-regular fa-user"></i><span>プロフィール</span></a>
       <a href="/setting?section=group-list" class="settings-nav-link <%= section === 'group-list' ? 'is-active' : '' %>"><i class="fa-solid fa-user-group"></i><span>グループ作成・一覧</span></a>
       <a href="/setting?section=group-management<%= selectedGroup ? '&groupId=' + selectedGroup._id : '' %>" class="settings-nav-link <%= section === 'group-management' ? 'is-active' : '' %> <%= selectedGroup ? '' : 'is-disabled' %>"><i class="fa-solid fa-users-gear"></i><span>グループ管理</span></a>
+      <a href="/setting?section=receipt-ai" class="settings-nav-link <%= section === 'receipt-ai' ? 'is-active' : '' %>"><i class="fa-solid fa-receipt"></i><span>レシート読み取りのAI</span></a>
     </aside>
     <section class="settings-content">
       <% if (section === 'profile') { %>
@@ -35,6 +36,132 @@
           <% groups.forEach(group => { %><a href="/setting?section=group-management&groupId=<%= group._id %>" class="settings-group-row"><span><strong><%= group.group_name %></strong><small>管理者: <%= group.createdBy?.displayname || group.createdBy?.username %></small></span><i class="fa-solid fa-chevron-right"></i></a><% }) %>
           <% if (!groups.length) { %><p class="settings-empty">参加しているグループはありません。</p><% } %>
         </div></div>
+      <% } else if (section === 'receipt-ai') { %>
+        <div class="settings-section-title"><div><h2>レシート読み取りのAI</h2><p>レシートからの登録で使う AI を設定します。ご自身で契約している AI の API キーを使い、利用料はそれぞれの AI の会社から請求されます。</p></div></div>
+        <div class="settings-card">
+          <div class="settings-card-heading"><div><h3>現在の状態</h3></div>
+            <% if (receiptAi.isReady) { %><span class="settings-success"><i class="fa-solid fa-circle-check"></i> 利用できます</span><% } else { %><span class="text-danger"><i class="fa-solid fa-circle-xmark"></i> 未設定のため、レシートからの読み取りは使えません</span><% } %>
+          </div>
+          <% if (receiptAi.isReady) { %>
+            <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+              <button type="button" class="settings-btn settings-btn-small" id="receiptAiTest">接続を確認</button>
+              <span class="small text-muted" id="receiptAiTestStatus"></span>
+            </div>
+            <ul class="small mt-2 mb-0 ps-3" id="receiptAiTestResults"></ul>
+          <% } %>
+        </div>
+        <form action="/setting/receipt-ai" method="POST" class="settings-card" id="receiptAiForm" autocomplete="off">
+          <h3>1. 文字認識</h3>
+          <p>レシート画像から文字と行の位置を読み取ります。使うと、金額の読み違いが減ります。</p>
+          <div class="mb-3 mt-2">
+            <label for="ocrProvider" class="form-label">文字認識に使うサービス</label>
+            <select id="ocrProvider" name="ocrProvider" class="form-select">
+              <% Object.entries(ocrProviders).forEach(([key, info]) => { %><option value="<%= key %>" <%= receiptAi.ocr.provider === key ? 'selected' : '' %>><%= info.label %></option><% }) %>
+            </select>
+          </div>
+          <div class="mb-3" id="ocrKeyRow">
+            <label for="ocrApiKey" class="form-label">Google Cloud Vision の API キー</label>
+            <input type="password" id="ocrApiKey" name="ocrApiKey" class="form-control" placeholder="<%= receiptAi.ocr.hasKey ? '登録済み（' + receiptAi.ocr.keyHint + '）。変更するときだけ入力' : 'AIza…' %>" autocomplete="new-password">
+            <div class="form-text">Google Cloud コンソールで「Cloud Vision API」を有効にし、API キーを作成してください（<a href="<%= ocrProviders.google_vision.keyUrl %>" target="_blank" rel="noopener">認証情報の画面</a>）。毎月 1,000 枚までは無料です。</div>
+          </div>
+
+          <h3 class="mt-4">2. 明細化・聞き直し</h3>
+          <p>読み取った文字と画像から、店名・日付・合計・明細・予算項目を取り出します。合計が合わないときは、聞き直し用のモデルで 1 回だけ読み直します。</p>
+          <div class="mb-3 mt-2">
+            <label for="analysisProvider" class="form-label">使う AI</label>
+            <select id="analysisProvider" name="analysisProvider" class="form-select" required>
+              <option value="" <%= receiptAi.analysis.provider ? '' : 'selected' %>>選んでください</option>
+              <% Object.entries(analysisProviders).forEach(([key, info]) => { %><option value="<%= key %>" <%= receiptAi.analysis.provider === key ? 'selected' : '' %>><%= info.label %></option><% }) %>
+            </select>
+          </div>
+          <div class="mb-3">
+            <label for="analysisApiKey" class="form-label">API キー</label>
+            <input type="password" id="analysisApiKey" name="analysisApiKey" class="form-control" data-saved-provider="<%= receiptAi.analysis.hasKey ? receiptAi.analysis.provider : '' %>" data-saved-hint="<%= receiptAi.analysis.keyHint %>" autocomplete="new-password">
+            <div class="form-text" id="analysisKeyHelp"></div>
+          </div>
+          <div class="row g-3 mb-3">
+            <div class="col-md-6">
+              <label for="analysisModel" class="form-label">明細化のモデル</label>
+              <input id="analysisModel" name="analysisModel" class="form-control" list="analysisModelList" value="<%= receiptAi.analysis.model %>">
+            </div>
+            <div class="col-md-6">
+              <label for="retryModel" class="form-label">聞き直しのモデル</label>
+              <input id="retryModel" name="retryModel" class="form-control" list="analysisModelList" value="<%= receiptAi.analysis.retryModel %>">
+            </div>
+            <datalist id="analysisModelList"></datalist>
+            <div class="col-12 form-text mt-0">一覧から選ぶか、モデル名を入力してください。空のときは標準のモデルを使います。</div>
+          </div>
+          <p class="small text-muted">API キーは暗号化して保存し、レシートの読み取りと接続確認のときだけ使います。画面には末尾 4 文字だけを表示します。</p>
+          <div class="settings-card-action d-flex gap-2 justify-content-end">
+            <button class="settings-btn settings-btn-primary">保存</button>
+          </div>
+        </form>
+        <% if (receiptAi.analysis.hasKey || receiptAi.ocr.hasKey) { %>
+          <form action="/setting/receipt-ai?_method=DELETE" method="POST" onsubmit="return confirm('レシート読み取りの AI 設定と API キーを削除しますか？削除すると、レシートからの読み取りは使えなくなります。')">
+            <button class="settings-link-danger"><i class="fa-regular fa-trash-can"></i> 設定と API キーを削除</button>
+          </form>
+        <% } %>
+        <script>
+          (() => {
+            const providers = <%- JSON.stringify(analysisProviders).replace(/</g, '\\u003c') %>;
+            const ocrSelect = document.getElementById('ocrProvider');
+            const ocrKeyRow = document.getElementById('ocrKeyRow');
+            const select = document.getElementById('analysisProvider');
+            const keyInput = document.getElementById('analysisApiKey');
+            const keyHelp = document.getElementById('analysisKeyHelp');
+            const list = document.getElementById('analysisModelList');
+            const model = document.getElementById('analysisModel');
+            const retry = document.getElementById('retryModel');
+            let current = select.value;
+            const syncOcr = () => { ocrKeyRow.hidden = ocrSelect.value === 'none'; };
+            const syncAnalysis = () => {
+              const info = providers[select.value];
+              list.innerHTML = '';
+              (info?.models || []).forEach((name) => { const o = document.createElement('option'); o.value = name; list.appendChild(o); });
+              if (select.value !== current) {
+                model.value = info?.defaultModel || '';
+                retry.value = info?.defaultRetryModel || '';
+                current = select.value;
+              }
+              const saved = keyInput.dataset.savedProvider === select.value;
+              keyInput.placeholder = saved ? `登録済み（${keyInput.dataset.savedHint}）。変更するときだけ入力` : 'API キーを入力';
+              keyInput.required = Boolean(info) && !saved;
+              keyHelp.innerHTML = info ? `${info.label} の API キーは <a href="${info.keyUrl}" target="_blank" rel="noopener">こちら</a> で作成できます。` : '';
+            };
+            ocrSelect.addEventListener('change', syncOcr);
+            select.addEventListener('change', syncAnalysis);
+            syncOcr();
+            syncAnalysis();
+
+            const testButton = document.getElementById('receiptAiTest');
+            if (testButton) {
+              testButton.addEventListener('click', async () => {
+                const status = document.getElementById('receiptAiTestStatus');
+                const results = document.getElementById('receiptAiTestResults');
+                testButton.disabled = true;
+                status.textContent = '確認中です（数秒〜20秒ほどかかります）';
+                results.innerHTML = '';
+                try {
+                  const res = await fetch('/setting/receipt-ai/test', { method: 'POST', headers: { Accept: 'application/json' } });
+                  const data = await res.json();
+                  status.textContent = data.success ? 'すべて使えます。' : (data.message || '使えないものがあります。');
+                  Object.entries({ ocr: '文字認識', analysis: '明細化・聞き直し' }).forEach(([key, label]) => {
+                    const r = data.results?.[key];
+                    if (!r) return;
+                    const li = document.createElement('li');
+                    li.className = r.ok ? 'text-success' : 'text-danger';
+                    li.textContent = `${label}：${r.message}`;
+                    results.appendChild(li);
+                  });
+                } catch (err) {
+                  status.textContent = '確認できませんでした。通信状況を確かめてください。';
+                } finally {
+                  testButton.disabled = false;
+                }
+              });
+            }
+          })();
+        </script>
       <% } else if (!selectedGroup) { %>
         <div class="settings-section-title"><div><h2>グループ管理</h2><p>管理するグループがありません。</p></div></div><a href="/setting?section=group-list" class="settings-btn settings-btn-primary">グループを作成</a>
       <% } else { %>

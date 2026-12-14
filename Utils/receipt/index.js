@@ -1,7 +1,7 @@
 // レシート読み取りの全体の流れ
-//  1. Vision の単語を座標で並べ直して行を作る（layout）
+//  1. 文字認識の単語を座標で並べ直して行を作る（layout）。文字認識を使わない設定なら行は空
 //  2. ルールで合計・小計・税・日付・明細候補を読む（parser）
-//  3. AI で明細を構造化する（ai）。画像も渡す
+//  3. 利用者が設定した AI で明細を構造化する（ai）。画像も渡す
 //  4. 検算し、合わなければ読み落とし行の追加や AI への聞き直しを試す（reconcile）
 //  5. 予算項目を割り当てる（category）
 
@@ -40,8 +40,15 @@ const ruleBasedResult = (parsed) => ({
   warnings: []
 });
 
+const aiFailureMessage = (err) => {
+  if (err?.code === 'quota' || err?.code === 'insufficient_quota' || err?.status === 429) return 'AI の利用上限に達したため、簡易読み取りの結果を表示しています。契約中の AI の利用状況を確認してください。';
+  if (err?.code === 'invalid_api_key') return 'AI の API キーが使えなかったため、簡易読み取りの結果を表示しています。設定画面で API キーを確認してください。';
+  return 'AI での読み取りに失敗したため、簡易読み取りの結果を表示しています。';
+};
+
 const analyzeReceipt = async ({
   textAnnotations,
+  aiConfig = null,
   imageBuffer = null,
   categories = [],
   history = new Map(),
@@ -65,15 +72,12 @@ const analyzeReceipt = async ({
   let first = null;
   let reconciled;
   try {
-    first = await ai.extractReceipt({ lines, categories: aiCategories, parsed, imageDataUrl, timeoutMs: Math.max(5000, remaining() - 4000) });
+    first = await ai.extractReceipt({ config: aiConfig, lines, categories: aiCategories, parsed, imageDataUrl, timeoutMs: Math.max(5000, remaining() - 4000) });
     reconciled = reconcileReceipt({ ai: first.data, parsed, lines, defaultRate: defaultTaxRate });
     attempts.push({ model: first.model, isConsistent: reconciled.isConsistent, difference: reconciled.difference });
   } catch (err) {
     console.error('レシートAI読み取りエラー:', err?.message || err);
-    const quota = err?.code === 'insufficient_quota' || err?.error?.code === 'insufficient_quota' || err?.status === 429;
-    extraWarnings.push(quota
-      ? 'AI の利用上限に達したため、簡易読み取りの結果を表示しています。'
-      : 'AI での読み取りに失敗したため、簡易読み取りの結果を表示しています。');
+    extraWarnings.push(aiFailureMessage(err));
     reconciled = reconcileReceipt({ ai: ruleBasedResult(parsed), parsed, lines, defaultRate: defaultTaxRate });
     attempts.push({ model: 'rules', isConsistent: reconciled.isConsistent, difference: reconciled.difference, error: String(err?.message || err) });
   }
@@ -120,4 +124,4 @@ const analyzeReceipt = async ({
   };
 };
 
-module.exports = { analyzeReceipt, ruleBasedResult };
+module.exports = { analyzeReceipt, ruleBasedResult, aiFailureMessage };

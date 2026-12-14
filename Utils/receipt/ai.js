@@ -1,18 +1,7 @@
-// レシートの行（＋画像）から、OpenAI で明細を構造化して取り出す。
+// レシートの行（＋画像）から、利用者が設定した AI（OpenAI / Gemini / Claude）で明細を構造化して取り出す。
 // 返り値の形は JSON Schema（strict）で固定し、予算項目は渡した一覧からしか選べないようにする。
 
-const { OpenAI } = require('openai');
-
-const DEFAULT_MODEL = 'gpt-4o-mini';
-const DEFAULT_RETRY_MODEL = 'gpt-4o';
-
-let client;
-const getClient = () => {
-  if (client) return client;
-  if (!process.env.OPENAI_API_KEY) return null;
-  client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, maxRetries: 0 });
-  return client;
-};
+const { callStructured } = require('./providers');
 
 const taxListSchema = {
   type: 'array',
@@ -71,16 +60,16 @@ const buildSchema = (categoryNames = []) => ({
         }
       }
     },
-    subtotal: { type: ['integer', 'null'], description: '小計' },
+    subtotal: { anyOf: [{ type: 'integer' }, { type: 'null' }], description: '小計' },
     external_taxes: { ...taxListSchema, description: '外税（合計に上乗せされる税）を税率ごとに' },
     internal_taxes: { ...taxListSchema, description: '内税（金額に含まれている税）を税率ごとに' },
-    total: { type: ['integer', 'null'], description: '合計（お支払い前の金額。お預り・お釣りではない）' },
+    total: { anyOf: [{ type: 'integer' }, { type: 'null' }], description: '合計（お支払い前の金額。お預り・お釣りではない）' },
     warnings: { type: 'array', items: { type: 'string' }, description: '読み取りで迷った点' }
   }
 });
 
 const SYSTEM_PROMPT = `あなたは日本のレシートを家計簿の明細に変換する担当者です。
-入力は、OCR の単語を座標で並べ直したレシートの行です（先頭が行番号。3つ以上の空白は列の切れ目）。画像が付いている場合は、画像を正として行の読み違いを直してください。
+入力は、OCR の単語を座標で並べ直したレシートの行です（先頭が行番号。3つ以上の空白は列の切れ目）。画像が付いている場合は、画像を正として行の読み違いを直してください。行がない場合は、画像から直接読み取ります。
 
 # 明細（items）
 - 購入した商品 1 つにつき 1 件。上から順に、レシートに印字された商品をすべて含めます。同じ商品が複数行あれば、それぞれ別の明細です。
@@ -112,51 +101,46 @@ const formatHints = (parsed) => {
   return hints.length ? `\n\n# プログラムで読み取った手がかり（参考。画像と食い違う場合は画像を優先）\n${hints.join('\n')}` : '';
 };
 
-const buildUserContent = ({ lines, categories, parsed, imageDataUrl }) => {
+const NO_OCR_NOTE = `# レシートの行
+（文字認識を使っていないため、行はありません。画像から直接読み取ってください。line_no は、画像の上から数えた行番号（0 始まり）にします。）`;
+
+const buildUserText = ({ lines, categories, parsed }) => {
+  const head = `# 予算項目の一覧\n${formatCategories(categories)}\n\n`;
+  if (!lines.length) return `${head}${NO_OCR_NOTE}`;
   const numbered = lines.map((line, index) => `${index}: ${line}`).join('\n');
-  const text = `# 予算項目の一覧\n${formatCategories(categories)}\n\n# レシートの行\n${numbered}${formatHints(parsed)}`;
-  if (!imageDataUrl) return text;
-  return [
-    { type: 'text', text },
-    { type: 'image_url', image_url: { url: imageDataUrl, detail: 'high' } }
-  ];
+  return `${head}# レシートの行\n${numbered}${formatHints(parsed)}`;
 };
 
-const callModel = async ({ messages, schema, model, timeoutMs }) => {
-  const openai = getClient();
-  if (!openai) throw Object.assign(new Error('OPENAI_API_KEY が設定されていません'), { code: 'no_api_key' });
-  const response = await openai.chat.completions.create({
-    model,
-    temperature: 0,
-    messages,
-    response_format: {
-      type: 'json_schema',
-      json_schema: { name: 'receipt', strict: true, schema }
-    }
-  }, { timeout: timeoutMs });
-  const message = response.choices?.[0]?.message;
-  if (message?.refusal) throw new Error(`AI が回答を拒否しました: ${message.refusal}`);
-  return { data: JSON.parse(message?.content || '{}'), raw: message?.content || '' };
-};
+// config：{ provider, apiKey, model, retryModel }（利用者の設定）
+const callModel = ({ config, model, messages, schema, timeoutMs, call = callStructured }) => call({
+  provider: config.provider,
+  apiKey: config.apiKey,
+  model,
+  system: SYSTEM_PROMPT,
+  messages,
+  schema,
+  timeoutMs
+});
 
 // 1 回目の読み取り。messages を返すので、検算が合わないときに続けて聞き直せる
-const extractReceipt = async ({ lines, categories, parsed, imageDataUrl, timeoutMs = 20000 }) => {
+const extractReceipt = async ({ config, lines, categories, parsed, imageDataUrl, timeoutMs = 20000, call }) => {
+  if (!config?.provider || !config?.apiKey) {
+    throw Object.assign(new Error('明細化の AI が設定されていません'), { code: 'not_configured' });
+  }
   const schema = buildSchema(categories.map(c => c.name));
-  const messages = [
-    { role: 'system', content: SYSTEM_PROMPT },
-    { role: 'user', content: buildUserContent({ lines, categories, parsed, imageDataUrl }) }
-  ];
-  const model = process.env.RECEIPT_AI_MODEL || DEFAULT_MODEL;
-  const { data, raw } = await callModel({ messages, schema, model, timeoutMs });
-  return { data, model, messages: [...messages, { role: 'assistant', content: raw }], schema };
+  const messages = [{ role: 'user', text: buildUserText({ lines, categories, parsed }), imageDataUrl }];
+  const model = config.model;
+  const { data, raw } = await callModel({ config, model, messages, schema, timeoutMs, call });
+  return { data, model: `${config.provider}:${model}`, config, messages: [...messages, { role: 'assistant', text: raw }], schema };
 };
 
 // 検算が合わなかったときに、差額を伝えて見直してもらう
-const reviseReceipt = async ({ previous, feedback, timeoutMs = 15000 }) => {
-  const model = process.env.RECEIPT_AI_RETRY_MODEL || DEFAULT_RETRY_MODEL;
-  const messages = [...previous.messages, { role: 'user', content: feedback }];
-  const { data } = await callModel({ messages, schema: previous.schema, model, timeoutMs });
-  return { data, model };
+const reviseReceipt = async ({ previous, feedback, timeoutMs = 15000, call }) => {
+  const { config } = previous;
+  const model = config.retryModel || config.model;
+  const messages = [...previous.messages, { role: 'user', text: feedback }];
+  const { data } = await callModel({ config, model, messages, schema: previous.schema, timeoutMs, call });
+  return { data, model: `${config.provider}:${model}` };
 };
 
 module.exports = { extractReceipt, reviseReceipt, buildSchema, SYSTEM_PROMPT };

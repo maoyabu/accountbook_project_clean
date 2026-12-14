@@ -103,7 +103,7 @@ router.post('/receipt/analyze', receiptImageUpload, async (req, res, next) => {
       if (filePath) fs.unlink(filePath, () => {});
       return forbiddenGroup(res);
     }
-    const { status, body } = await analyzeReceiptFile({ filePath, groupId, source: 'api' });
+    const { status, body } = await analyzeReceiptFile({ filePath, groupId, userId: req.user._id, source: 'api' });
     res.status(status).json(body);
   } catch (err) {
     if (filePath) fs.unlink(filePath, () => {});
