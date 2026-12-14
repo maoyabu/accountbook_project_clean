@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { scheduleCron } = require('../Utils/cronSchedule');
+const { getTokyoDateParts } = require('../Utils/financeDailySummary');
 const mongoose = require('mongoose');
 const FinanceUser = require('../models/users');
 const fs = require('fs');
@@ -38,7 +39,7 @@ const {
 } = require('../Utils/inactivityReminder');
 
 // ユーザーごとに最後の入力日を調べてリマインド
-async function sendInactivityReminders() {
+async function sendInactivityReminders(job) {
   const users = await FinanceUser.find({});
   console.log(`[家計簿リマインダー] 対象ユーザー ${users.length} 人 / 参照コレクション: ${Finance.collection.name}（キー: user = User._id）`);
 
@@ -65,26 +66,27 @@ async function sendInactivityReminders() {
 
       const mail = buildInactivityReminderMail({ name, days, url: process.env.BASE_URL });
       await sendMail({ to: user.email, ...mail });
+      job?.count('送信');
     } catch (err) {
-      console.error(`[家計簿リマインダー] user=${user._id} の処理でエラー:`, err);
+      if (job) job.warn(`[家計簿リマインダー] user=${user._id} の処理でエラー`, err);
+      else console.error(`[家計簿リマインダー] user=${user._id} の処理でエラー:`, err);
     }
   }
 }
 //メールを送るのは毎日朝8時
-scheduleCron('0 8 * * *', () => {
+scheduleCron('0 8 * * *', (job) => {
   console.log('⏰ 毎日の未入力チェックを開始');
   if (mongoose.connection.readyState !== 1) return;
-  return sendInactivityReminders().catch(error => {
-    console.error('未入力リマインダー cron error:', error);
-  });
+  return sendInactivityReminders(job).catch(error => job.fail(error));
 }, {
+  name: '家計簿未入力リマインダー',
   timezone: 'Asia/Tokyo',
   noOverlap: true
 });
 
 
 //「まとめて入力」のリマインドメールを送る
-const sendReminders = async () => {
+const sendReminders = async (job) => {
     try {
       const users = await FinanceUser.find({});
   
@@ -105,24 +107,27 @@ const sendReminders = async () => {
           }        });
   
         console.log(`✅ ${user.username} にメール送信済み`);
+        job?.count('送信');
       }
     } catch (err) {
-      console.error('❌ リマインダー送信エラー:', err);
+      if (job) job.fail(err);
+      else console.error('❌ リマインダー送信エラー:', err);
     }
   };
 
 //cronを使って定期作業のスケジューリング
   // 「まとめて入力」　毎月1日 AM9:00 に実行
-  scheduleCron('0 9 1 * *', () => {
+  scheduleCron('0 9 1 * *', (job) => {
     if (mongoose.connection.readyState !== 1) return;
-    return sendReminders();
+    return sendReminders(job);
   }, {
+    name: 'まとめて入力リマインダー（毎月1日）',
     timezone: 'Asia/Tokyo',
     noOverlap: true
   });
 
 // まとめて入力 催促メール（毎日8時、前月分の未完了をチェック）
-scheduleCron('0 * * * *', async () => {
+scheduleCron('0 * * * *', async (job) => {
   if (mongoose.connection.readyState !== 1) return;
   try {
     const today = new Date();
@@ -140,7 +145,7 @@ scheduleCron('0 * * * *', async () => {
         const setting = await MatometeSetting.findOne({ group: group._id });
         const reminderDays = Number.isInteger(setting?.reminderDays) ? setting.reminderDays : 7;
         const reminderHour = Number.isInteger(setting?.reminderHour) ? setting.reminderHour : 8;
-        if (Math.floor(today.getMinutes() / 10) !== reminderHour) continue;
+        if (getTokyoDateParts(today).hour !== reminderHour) continue;
         if (today.getDate() < reminderDays + 1) continue;
 
         const entryCount = await RegularEntry.countDocuments({
@@ -176,12 +181,14 @@ scheduleCron('0 * * * *', async () => {
           { reminderSentAt: new Date() },
           { upsert: true }
         );
+        job.count('送信');
       }
     }
   } catch (err) {
-    console.error('❌ まとめて入力催促メール送信エラー:', err);
+    job.fail(err);
   }
 }, {
+  name: 'まとめて入力催促メール',
   timezone: 'Asia/Tokyo',
   noOverlap: true
 });
@@ -205,7 +212,7 @@ async function backupToDrive() {
       drive = google.drive({ version: 'v3', auth });
     } catch (err) {
       console.error('❌ Google Drive クライアント初期化失敗:', err);
-      return;
+      throw err;
     }
 
     fs.mkdirSync('./backup', { recursive: true }); // ← フォルダがなければ作成
@@ -253,7 +260,7 @@ if (enableDriveBackup) {
   scheduleCron('0 9 * * 1', () => {
       console.log('⏰ 毎週のバックアップ実行');
       return backupToDrive();
-    });
+    }, { name: 'Google Driveバックアップ' });
 }
 
 

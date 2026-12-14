@@ -1,6 +1,7 @@
 <% layout('layouts/boilerplate') %>
 
 <div class="container mt-4">
+  <%- include('../partials/adminBreadcrumb', { items: [{ label: 'お知らせ管理', href: '/admin/info' }, { label: info ? 'お知らせ編集' : '新規お知らせ作成' }] }) %>
   <h3><%= info ? 'お知らせ編集' : '新規お知らせ作成' %></h3>
   <form action="<%= info ? '/admin/info/' + info._id + '?_method=PUT' : '/admin/info' %>" method="POST">
     <div class="mb-3">

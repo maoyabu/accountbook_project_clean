@@ -514,7 +514,7 @@ router.post('/:id/delete', isLoggedIn, async (req, res) => {
 });
 
 // Alive確認と通知ワークフロー（毎朝8時）
-scheduleCron('0 8 * * *', async () => {
+scheduleCron('0 8 * * *', async (job) => {
   if (mongoose.connection.readyState !== 1) return;
   try {
     const settings = await MessageSetting.find({ service_enabled: true }).populate('user');
@@ -556,8 +556,9 @@ scheduleCron('0 8 * * *', async () => {
                 confirmDays
               }
             });
+            job.count('予告メール');
           } catch (err) {
-            console.error('Message 予告メール送信エラー:', err);
+            job.warn('Message 予告メール送信エラー', err);
           }
         }
 
@@ -595,8 +596,9 @@ scheduleCron('0 8 * * *', async () => {
                 url: aliveUrl
               }
             });
+            job.count('警告メール');
           } catch (err) {
-            console.error('Message 警告メール送信エラー:', err);
+            job.warn('Message 警告メール送信エラー', err);
           }
         }
         status.warning_days_sent += 1;
@@ -634,8 +636,9 @@ scheduleCron('0 8 * * *', async () => {
                 url
               }
             });
+            job.count('最終メール');
           } catch (err) {
-            console.error('Message 最終メール送信エラー:', err);
+            job.warn('Message 最終メール送信エラー', err);
           }
 
           if (setting.view_password) {
@@ -653,8 +656,9 @@ scheduleCron('0 8 * * *', async () => {
                     password: viewPassword
                   }
                 });
+              job.count('パスワードメール');
             } catch (err) {
-              console.error('Message パスワード送信エラー:', err);
+              job.warn('Message パスワード送信エラー', err);
             }
           }
         }
@@ -664,15 +668,16 @@ scheduleCron('0 8 * * *', async () => {
       }
     }
   } catch (error) {
-    console.error('Message Alive cron error:', error);
+    job.fail(error);
   }
 }, {
+  name: 'Message Alive確認・通知',
   timezone: 'Asia/Tokyo',
   noOverlap: true
 });
 
 // Alive確認メール送信（毎朝10時）
-scheduleCron('0 10 * * *', async () => {
+scheduleCron('0 10 * * *', async (job) => {
   if (mongoose.connection.readyState !== 1) return;
   try {
     const settings = await MessageSetting.find({ service_enabled: true }).populate('user');
@@ -725,14 +730,16 @@ scheduleCron('0 10 * * *', async () => {
             url
           }
         });
+        job.count('送信');
       } catch (err) {
-        console.error('Alive確認メール送信エラー:', err);
+        job.warn('Alive確認メール送信エラー', err);
       }
     }
   } catch (error) {
-    console.error('Alive確認cronエラー:', error);
+    job.fail(error);
   }
 }, {
+  name: 'Alive確認メール送信',
   timezone: 'Asia/Tokyo',
   noOverlap: true
 });

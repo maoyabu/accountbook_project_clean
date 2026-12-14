@@ -7,6 +7,7 @@ const Info = require('../models/info');
 const Group = require('../models/groups');
 const FinanceUser = require('../models/users');
 const Log = require('../models/log');
+const ServerLog = require('../models/serverLog');
 const Inquiry = require('../models/inquiry');
 const Qa = require('../models/qa'); 
 const Planner = require('../models/planner');
@@ -18,6 +19,7 @@ const crypto = require('crypto');
 
 const { isAdmin, logAction } = require('../middleware');
 const { toDateOrNull, deliverInfoMail } = require('../Utils/infoDelivery');
+const { getTokyoDateParts } = require('../Utils/financeDailySummary');
 const fs = require('fs');
 const path = require('path');
 // const nodemailer = require('nodemailer');
@@ -41,8 +43,50 @@ const ex_cfs = [
 ];
 
 //管理画面トップの表示（管理者のみ）
-router.get('/', isAdmin, (req,res) => {
-    res.render('admin/top')
+const ADMIN_COMMON_MENUS = [
+  { href: '/admin/users', icon: 'fa-user-shield', title: 'ユーザー管理', description: 'ユーザー情報・利用サービス・メール設定の管理' },
+  { href: '/admin/groups', icon: 'fa-users-gear', title: 'グループ管理', description: 'グループの編集・削除' }
+];
+const ADMIN_MENUS = [
+  { href: '/admin/info', icon: 'fa-bullhorn', title: 'お知らせ管理', description: 'お知らせの追加・編集・削除' },
+  { href: '/admin/message', icon: 'fa-envelope-open-text', title: 'Message管理', description: 'Message設定とAlive確認状況の管理' },
+  { href: '/admin/planner', icon: 'fa-calendar-check', title: 'Planner管理', description: 'Plannerの登録内容を確認' },
+  { href: '/admin/inquiries', icon: 'fa-comments', title: 'お問合せ', description: 'お問合せの確認と返信' },
+  { href: '/admin/qa', icon: 'fa-circle-question', title: 'Q&A管理', description: 'よくある質問の登録・編集' },
+  { href: '/admin/logs', icon: 'fa-wave-square', title: 'ログ管理', description: '利用ログ・アクセス解析・サーバー動作ログ' },
+  { href: '/admin/ocrs', icon: 'fa-receipt', title: 'OCR結果のログ', description: 'レシート読み取り結果の確認' },
+  { href: '/admin/dictionary', icon: 'fa-book', title: 'AI辞書の編集', description: 'カテゴリ分類用の辞書を編集' }
+];
+
+const startOfTokyoToday = (now = new Date()) => {
+  const { year, month, day } = getTokyoDateParts(now);
+  const pad = n => String(n).padStart(2, '0');
+  return new Date(`${year}-${pad(month)}-${pad(day)}T00:00:00+09:00`);
+};
+
+router.get('/', isAdmin, async (req, res) => {
+  const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const [userCount, groupCount, openInquiryCount, todayAccessUsers, problemJobCount] = await Promise.all([
+    FinanceUser.countDocuments({}),
+    Group.countDocuments({}),
+    Inquiry.countDocuments({ status: 'open', closed: { $ne: true } }),
+    Log.distinct('userId', { type: 'page', timestamp: { $gte: startOfTokyoToday() } }),
+    ServerLog.countDocuments({ status: { $in: ['failure', 'warning'] }, timestamp: { $gte: since24h } })
+  ]);
+
+  res.render('admin/top', {
+    commonMenus: ADMIN_COMMON_MENUS,
+    menus: ADMIN_MENUS,
+    stats: [
+      { icon: 'fa-users', value: userCount, label: '登録ユーザー数', href: '/admin/users' },
+      { icon: 'fa-users-gear', value: groupCount, label: 'グループ数', href: '/admin/groups' },
+      { icon: 'fa-comments', value: openInquiryCount, label: '未対応のお問合せ', href: '/admin/inquiries', alert: openInquiryCount > 0 },
+      { icon: 'fa-chart-line', value: todayAccessUsers.filter(Boolean).length, label: '本日のアクセスユーザー', href: '/admin/logs' }
+    ],
+    systemStatus: problemJobCount > 0
+      ? { ok: false, text: '要確認', detail: `直近24時間のエラー ${problemJobCount}件`, href: '/admin/logs?tab=history&serverStatus=problem' }
+      : { ok: true, text: '稼働中', detail: 'システム状態', href: '/admin/logs?tab=jobs' }
+  });
 });
 
 // お知らせの一覧表示
@@ -401,10 +445,29 @@ router.get('/logs', isAdmin, async (req, res) => {
   const pageLogs = await Log.find({ type: 'page' }).sort({ timestamp: -1 }).limit(100);
   const actionLogs = await Log.find({ type: 'action' }).sort({ timestamp: -1 }).limit(100);
 
+  // サーバー動作ログ（problem: 異常終了・一部エラーのみ）
+  const serverStatus = req.query.serverStatus === 'problem' ? 'problem' : 'all';
+  const serverFilter = serverStatus === 'problem' ? { status: { $in: ['failure', 'warning'] } } : {};
+  const serverLogs = await ServerLog.find(serverFilter).sort({ timestamp: -1 }).limit(200).lean();
+  // 定期処理ごとの最終実行結果
+  const latestJobRuns = await ServerLog.aggregate([
+    { $match: { kind: 'job' } },
+    { $sort: { timestamp: -1 } },
+    { $group: { _id: '$name', latest: { $first: '$$ROOT' } } },
+    { $replaceRoot: { newRoot: '$latest' } },
+    { $sort: { name: 1 } }
+  ]);
+
   res.render('admin/log', {
     loginLogs,
     pageLogs,
-    actionLogs
+    actionLogs,
+    serverLogs,
+    latestJobRuns,
+    serverStatus,
+    // tab=server は以前のリンク用（定期処理の最終実行結果を開く）
+    activeTab: ['jobs', 'history'].includes(req.query.tab) ? req.query.tab : (req.query.tab === 'server' ? 'jobs' : 'login'),
+    serverLogRetentionDays: ServerLog.RETENTION_DAYS
   });
 });
 

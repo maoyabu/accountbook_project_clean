@@ -22,7 +22,7 @@ const { scheduleCron } = require('../Utils/cronSchedule');
 const Group = require('../models/groups');
 const FinanceBudgetNotice = require('../models/finance_budget_notice');
 const { sendMail } = require('../Utils/mailer');
-const { sendFinanceDailySummaries } = require('../Utils/financeDailySummary');
+const { sendFinanceDailySummaries, getTokyoDateParts } = require('../Utils/financeDailySummary');
 const MatometeSetting = require('../models/matomete_setting');
 const FinanceBudgetNoticeSetting = require('../models/finance_budget_notice_setting');
 const FinanceItemCategoryGroup = require('../models/finance_item_category_group');
@@ -1160,7 +1160,7 @@ router.delete('/:id', isLoggedIn, catchAsync(async (req, res) => {
 //その他のルート
 
 // 予算到達率メール通知（毎時、当月実績で判定）
-scheduleCron('0 * * * *', async () => {
+scheduleCron('0 * * * *', async (job) => {
   if (mongoose.connection.readyState !== 1) return;
   try {
     const today = new Date();
@@ -1195,7 +1195,7 @@ scheduleCron('0 * * * *', async () => {
         if (!isGroupServiceEnabled(user, groupId, 'finance')) continue;
         const noticeSetting = await FinanceBudgetNoticeSetting.findOne({ group: groupId });
         const noticeHour = Number.isInteger(noticeSetting?.noticeHour) ? noticeSetting.noticeHour : 8;
-        if (Math.floor(today.getMinutes() / 10) !== noticeHour) continue;
+        if (getTokyoDateParts(today).hour !== noticeHour) continue;
 
         // 年度予算設定のアラート（年度開始月の1ヶ月前の1日）
         const fiscalStartMonth = normalizeFiscalStartMonth(group?.financeFiscalStartMonth);
@@ -1361,26 +1361,33 @@ scheduleCron('0 * * * *', async () => {
           budgetUrl: `${baseUrl}/finance/budget`
         }
       });
+      job.count('送信');
     }
   } catch (error) {
-    console.error('Budget notice cron error:', error);
+    job.fail(error);
   }
 }, {
+  name: '予算到達率メール通知',
   timezone: 'Asia/Tokyo',
   noOverlap: true
 });
 
 // 前日の家計簿入力サマリー（設定時刻内の再試行と重複送信防止のため10分ごとに確認）
-scheduleCron('*/10 * * * *', async () => {
+scheduleCron('*/10 * * * *', async (job) => {
   // MongoDB unavailable during local/test startup should not leave a job
   // waiting through the driver's long server selection timeout every 10 min.
   if (mongoose.connection.readyState !== 1) return;
   try {
-    await sendFinanceDailySummaries();
+    const { summaryDate, sentCount, failedCount } = await sendFinanceDailySummaries();
+    job.count('送信', sentCount);
+    if (failedCount > 0) {
+      job.warn(`${summaryDate}分の送信失敗`, `${failedCount}件（詳細はサーバーのコンソールログ）`);
+    }
   } catch (error) {
-    console.error('Finance daily summary cron error:', error);
+    job.fail(error);
   }
 }, {
+  name: '家計簿入力サマリー送信',
   timezone: 'Asia/Tokyo',
   noOverlap: true
 });

@@ -1,6 +1,7 @@
 <% layout('layouts/boilerplate') %>
 
 <div class="container mt-4">
+  <%- include('../partials/adminBreadcrumb', { items: [{ label: 'Q&A管理' }] }) %>
 
 <div class="mb-3">
     <a href="/admin/qaEntry" class="btn btn-outline-secondary btn-sm">新規Q&Aを作成する</a>

@@ -1,6 +1,7 @@
 <% layout('layouts/boilerplate') %>
 
 <div class="container mt-5">
+  <%- include('../partials/adminBreadcrumb', { items: [{ label: 'お問合せ', href: '/admin/inquiries' }, { label: 'お問い合わせ詳細' }] }) %>
   <h1>お問い合わせ詳細</h1>
   <div class="mb-3">
     <strong>タイトル:</strong> <%= inquiry.title %><br>

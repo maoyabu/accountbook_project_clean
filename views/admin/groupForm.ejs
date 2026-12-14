@@ -1,6 +1,7 @@
 <% layout('layouts/boilerplate') %>
 
 <div class="container mt-4">
+  <%- include('../partials/adminBreadcrumb', { items: [{ label: 'グループ管理', href: '/admin/groups' }, { label: 'グループ情報編集' }] }) %>
   <h3>グループ情報編集</h3>
 
   <form action="/admin/groups/<%= group._id %>?_method=PUT" method="POST">

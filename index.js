@@ -1,9 +1,17 @@
 // 起動デバッグ用（どこで止まっているかを特定）
+// サーバー動作ログへの記録（起動直後は DB 未接続のため記録されないことがある）
+const recordProcessError = (name, error) => {
+  require('./Utils/serverLogger')
+    .recordServerEvent({ kind: 'error', name, status: 'failure', error })
+    .catch(() => {});
+};
 process.on('uncaughtException', (err) => {
   console.error('❌ uncaughtException:', err);
+  recordProcessError('uncaughtException', err);
 });
 process.on('unhandledRejection', (reason) => {
   console.error('❌ unhandledRejection:', reason);
+  recordProcessError('unhandledRejection', reason);
 });
 require('dotenv').config();
 const path = require('path');
@@ -115,6 +123,7 @@ const { sendMail } = require('./Utils/mailer');
 
 const { setActiveGroup } = require('./middleware');
 const { logPageAccess } = require('./middleware');
+const { recordServerEvent } = require('./Utils/serverLogger');
 const apiCategoryMapping = require('./routes/api/apiCategoryMapping');
 
 const MongoStore = require('connect-mongo');
@@ -125,6 +134,10 @@ const dburl = process.env.DB_URL || 'mongodb://localhost:27017/finance';
 mongoose.connect(dburl)
     .then(() => {
         console.log('MongoDBコネクションOK！！');
+        recordServerEvent({
+          name: 'サーバー起動',
+          summary: `NODE_ENV=${process.env.NODE_ENV || 'development'} / Node ${process.version}`
+        });
     })
     .catch(err => {
         console.log('MongoDBコネクションエラー！！！');
@@ -551,6 +564,9 @@ app.use((err, req, res, next) => {
 
   console.error('❌ Error handler:', err);
   const { statusCode = 500 } = err;
+  if (statusCode >= 500) {
+    recordServerEvent({ kind: 'error', name: 'リクエスト処理エラー', status: 'failure', error: err, req });
+  }
   res.status(statusCode).render('error', { err, showStack: process.env.NODE_ENV !== 'production' });
 });
 

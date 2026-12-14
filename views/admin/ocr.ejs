@@ -1,6 +1,7 @@
 <% layout('layouts/boilerplate') %>
 
 <div class="container mt-4">
+  <%- include('../partials/adminBreadcrumb', { items: [{ label: 'OCR結果のログ' }] }) %>
   <h3>OCRログ一覧</h3>
   <table class="table table-bordered table-striped">
     <thead class="table-dark">

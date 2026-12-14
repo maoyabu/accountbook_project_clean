@@ -1199,7 +1199,7 @@ router.get('/diary-keywords', isLoggedIn, async (req, res) => {
 });
 
 //リマインドメールの送信　毎朝8時
-scheduleCron('0 8 * * *', async () => {
+scheduleCron('0 8 * * *', async (job) => {
   if (mongoose.connection.readyState !== 1) return;
   try {
     const users = await FinanceUser.find({});
@@ -1241,21 +1241,23 @@ scheduleCron('0 8 * * *', async () => {
             date: ymd
           }
         });
+        job.count('送信');
       } catch (err) {
-        console.error(`メール送信エラー（${user.email}）:`, err);
+        job.warn(`メール送信エラー（user=${user._id}）`, err);
       }
     }
   } catch (error) {
-    console.error('日記リマインダー cron error:', error);
+    job.fail(error);
   }
 }, {
+  name: '日記リマインダー',
   timezone: 'Asia/Tokyo',
   noOverlap: true
 });
 
 
 // キーワードマッピング（年度）を日次バッチで更新（毎日3:10・日本時間）
-scheduleCron('10 3 * * *', async () => {
+scheduleCron('10 3 * * *', async (job) => {
   if (mongoose.connection.readyState !== 1) return;
   try {
     const groupIds = await Eventcal.distinct('group');
@@ -1279,12 +1281,14 @@ scheduleCron('10 3 * * *', async () => {
           fiscalYear,
           fiscalStartMonth
         );
+        job.count('更新');
       }
     }
   } catch (err) {
-    console.error('キーワードマッピング日次バッチ失敗:', err);
+    job.fail(err);
   }
 }, {
+  name: '日記キーワードマッピング更新',
   timezone: 'Asia/Tokyo',
   noOverlap: true
 });

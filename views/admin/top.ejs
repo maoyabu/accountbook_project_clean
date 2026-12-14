@@ -1,14 +1,96 @@
 <% layout('layouts/boilerplate') %>
 
-<h1>管理画面トップ</h1>
+<style>
+  .admin-dash { max-width: 1200px; margin: 0 auto; padding: 32px 16px 48px; color: #111827; }
+  .admin-dash__title { font-size: 1.5rem; font-weight: 700; margin-bottom: 4px; }
+  .admin-dash__lead { font-size: .875rem; color: #6b7280; margin-bottom: 24px; }
+  .admin-dash__section { margin-bottom: 40px; }
+  .admin-dash__section-title { font-size: 1.125rem; font-weight: 700; margin-bottom: 16px; }
 
-<h2><a href="/admin/info">お知らせ機能</a></h2>
-<h2><a href="/admin/groups">グループ管理</a></h2>
-<h2><a href="/admin/users">ユーザー管理</a></h2>
-<h2><a href="/admin/message">Message管理</a></h2>
-<h2><a href="/admin/planner">Planner管理</a></h2>
-<h2><a href="/admin/inquiries">お問合せ</a></h2>
-<h2><a href="/admin/qa">Q&A管理</a></h2>
-<h2><a href="/admin/logs">ログ管理</a></h2>
-<h2><a href="/admin/ocrs">OCR結果のログ</a></h2>
-<h2><a href="/admin/dictionary">Ai辞書の編集</a></h2>
+  .admin-dash__grid { display: grid; gap: 24px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .admin-dash__stats { display: grid; gap: 16px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  @media (max-width: 991.98px) {
+    .admin-dash__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .admin-dash__stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 575.98px) {
+    .admin-dash__grid { grid-template-columns: 1fr; }
+  }
+
+  .admin-card {
+    display: block; padding: 24px; background: #fff; color: inherit; text-decoration: none;
+    border: 1px solid #e5e7eb; border-radius: 8px; box-shadow: 0 1px 2px rgba(0, 0, 0, .04);
+    transition: box-shadow .15s ease, border-color .15s ease, transform .15s ease;
+  }
+  .admin-card:hover { color: inherit; border-color: #cbd5e1; box-shadow: 0 6px 16px rgba(15, 23, 42, .08); transform: translateY(-1px); }
+  .admin-card__head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .admin-card__icon {
+    width: 40px; height: 40px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
+    background: #f3f4f6; color: #374151; border-radius: 6px; font-size: 1.05rem;
+  }
+  .admin-card__name { font-size: 1.125rem; }
+  .admin-card__desc { font-size: .875rem; color: #6b7280; margin: 0; }
+
+  .admin-card--primary { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
+  .admin-card--primary:hover { color: #1d4ed8; border-color: #93c5fd; }
+  .admin-card--primary .admin-card__icon { background: #dbeafe; color: #1d4ed8; }
+  .admin-card--primary .admin-card__desc { color: #1d4ed8; }
+
+  .admin-stat { text-align: center; padding: 28px 16px; }
+  .admin-stat__icon { font-size: 1.15rem; color: #374151; margin-bottom: 8px; }
+  .admin-stat__value { font-size: 1.375rem; font-weight: 700; line-height: 1.3; }
+  .admin-stat__label { font-size: .875rem; color: #6b7280; }
+  .admin-stat--alert .admin-stat__icon, .admin-stat--alert .admin-stat__value { color: #dc2626; }
+  .admin-stat--ok .admin-stat__icon { color: #16a34a; }
+</style>
+
+<div class="admin-dash">
+  <section class="admin-dash__section">
+    <h1 class="admin-dash__title mb-4">共通システム管理</h1>
+    <div class="admin-dash__grid">
+      <% commonMenus.forEach(menu => { %>
+        <a class="admin-card admin-card--primary" href="<%= menu.href %>">
+          <div class="admin-card__head">
+            <span class="admin-card__icon"><i class="fa-solid <%= menu.icon %>"></i></span>
+            <span class="admin-card__name"><%= menu.title %></span>
+          </div>
+          <p class="admin-card__desc"><%= menu.description %></p>
+        </a>
+      <% }) %>
+    </div>
+  </section>
+
+  <section class="admin-dash__section">
+    <h2 class="admin-dash__title">管理者ダッシュボード</h2>
+    <p class="admin-dash__lead">各種管理機能にアクセスできます</p>
+    <div class="admin-dash__grid">
+      <% menus.forEach(menu => { %>
+        <a class="admin-card" href="<%= menu.href %>">
+          <div class="admin-card__head">
+            <span class="admin-card__icon"><i class="fa-solid <%= menu.icon %>"></i></span>
+            <span class="admin-card__name"><%= menu.title %></span>
+          </div>
+          <p class="admin-card__desc"><%= menu.description %></p>
+        </a>
+      <% }) %>
+    </div>
+  </section>
+
+  <section class="admin-dash__section">
+    <h2 class="admin-dash__section-title">システム概要</h2>
+    <div class="admin-dash__stats">
+      <% stats.forEach(stat => { %>
+        <a class="admin-card admin-stat<%= stat.alert ? ' admin-stat--alert' : '' %>" href="<%= stat.href %>">
+          <div class="admin-stat__icon"><i class="fa-solid <%= stat.icon %>"></i></div>
+          <div class="admin-stat__value"><%= Number(stat.value).toLocaleString('ja-JP') %></div>
+          <div class="admin-stat__label"><%= stat.label %></div>
+        </a>
+      <% }) %>
+      <a class="admin-card admin-stat <%= systemStatus.ok ? 'admin-stat--ok' : 'admin-stat--alert' %>" href="<%= systemStatus.href %>">
+        <div class="admin-stat__icon"><i class="fa-solid <%= systemStatus.ok ? 'fa-wave-square' : 'fa-triangle-exclamation' %>"></i></div>
+        <div class="admin-stat__value"><%= systemStatus.text %></div>
+        <div class="admin-stat__label"><%= systemStatus.detail %></div>
+      </a>
+    </div>
+  </section>
+</div>

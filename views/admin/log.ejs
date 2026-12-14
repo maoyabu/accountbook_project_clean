@@ -1,11 +1,35 @@
 <% layout('layouts/boilerplate') %>
+<%
+  const fmtTime = (d) => d ? new Date(d).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' }) : '-';
+  // 例: Mon Dec 14 2026 11:23:31（日本時間。タイムゾーン表記は省く）
+  const fmtLogTime = (d) => {
+    if (!d) return '-';
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Tokyo', weekday: 'short', month: 'short', day: '2-digit', year: 'numeric',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+    }).formatToParts(new Date(d)).map(x => [x.type, x.value]));
+    return `${p.weekday} ${p.month} ${p.day} ${p.year} ${p.hour}:${p.minute}:${p.second}`;
+  };
+  const fmtDuration = (ms) => (typeof ms === 'number') ? (ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}秒`) : '-';
+  const statusLabels = {
+    success: { text: '正常終了', cls: 'bg-success' },
+    warning: { text: '一部エラー', cls: 'bg-warning text-dark' },
+    failure: { text: '異常終了', cls: 'bg-danger' },
+    info: { text: '記録', cls: 'bg-secondary' }
+  };
+  const kindLabels = { job: '定期処理', system: 'システム', error: 'エラー' };
+  // 表示中のタブ（login / jobs / history）
+  const navActive = (key) => activeTab === key ? ' active' : '';
+  const paneActive = (key) => activeTab === key ? ' show active' : '';
+%>
 
 <div class="container mt-4">
+  <%- include('../partials/adminBreadcrumb', { items: [{ label: 'ログ管理' }] }) %>
   <h3>利用ログ・アクセス解析</h3>
 
   <ul class="nav nav-tabs" id="logTab" role="tablist">
     <li class="nav-item" role="presentation">
-      <button class="nav-link active" id="login-tab" data-bs-toggle="tab" data-bs-target="#login" type="button" role="tab">ログイン履歴</button>
+      <button class="nav-link<%= navActive('login') %>" id="login-tab" data-bs-toggle="tab" data-bs-target="#login" type="button" role="tab">ログイン履歴</button>
     </li>
     <li class="nav-item" role="presentation">
       <button class="nav-link" id="page-tab" data-bs-toggle="tab" data-bs-target="#page" type="button" role="tab">ページアクセス</button>
@@ -13,13 +37,19 @@
     <li class="nav-item" role="presentation">
       <button class="nav-link" id="action-tab" data-bs-toggle="tab" data-bs-target="#action" type="button" role="tab">アクションログ</button>
     </li>
+    <li class="nav-item" role="presentation">
+      <button class="nav-link<%= navActive('jobs') %>" id="jobs-tab" data-bs-toggle="tab" data-bs-target="#jobs" type="button" role="tab">定期処理の最終実行結果</button>
+    </li>
+    <li class="nav-item" role="presentation">
+      <button class="nav-link<%= navActive('history') %>" id="history-tab" data-bs-toggle="tab" data-bs-target="#history" type="button" role="tab">サーバー動作履歴</button>
+    </li>
   </ul>
 
   <div class="tab-content border border-top-0 p-3" id="logTabContent">
-    <div class="tab-pane fade show active" id="login" role="tabpanel">
+    <div class="tab-pane fade<%= paneActive('login') %>" id="login" role="tabpanel">
       <h5>ログイン履歴</h5>
       <table class="table table-bordered table-sm">
-        <thead style="background-color: #44616D; color: white;">
+        <thead class="text-nowrap" style="background-color: #44616D; color: white;">
           <tr>
             <th>日時</th>
             <th>ユーザー名</th>
@@ -30,7 +60,7 @@
         <tbody>
           <% loginLogs.forEach(log => { %>
             <tr>
-              <td><%= log.timestamp %></td>
+              <td class="text-nowrap"><%= fmtLogTime(log.timestamp) %></td>
               <td><%= log.username %></td>
               <td><%= log.ip %></td>
               <td><%= log.success ? '成功' : '失敗' %></td>
@@ -43,7 +73,7 @@
     <div class="tab-pane fade" id="page" role="tabpanel">
       <h5>ページアクセス履歴</h5>
       <table class="table table-bordered table-sm">
-        <thead style="background-color: #44616D; color: white;">
+        <thead class="text-nowrap" style="background-color: #44616D; color: white;">
           <tr>
             <th>日時</th>
             <th>ユーザー名</th>
@@ -54,9 +84,9 @@
         <tbody>
           <% pageLogs.forEach(log => { %>
             <tr>
-              <td><%= log.timestamp %></td>
+              <td class="text-nowrap"><%= fmtLogTime(log.timestamp) %></td>
               <td><%= log.username %></td>
-              <td><%= log.page %></td>
+              <td style="word-break: break-all;"><%= log.page %></td>
               <td><%= log.ip %></td>
             </tr>
           <% }) %>
@@ -67,7 +97,7 @@
     <div class="tab-pane fade" id="action" role="tabpanel">
       <h5>アクションログ</h5>
       <table class="table table-bordered table-sm">
-        <thead style="background-color: #44616D; color: white;">
+        <thead class="text-nowrap" style="background-color: #44616D; color: white;">
           <tr>
             <th>日時</th>
             <th>ユーザー名</th>
@@ -79,11 +109,97 @@
         <tbody>
           <% actionLogs.forEach(log => { %>
             <tr>
-              <td><%= log.timestamp %></td>
+              <td class="text-nowrap"><%= fmtLogTime(log.timestamp) %></td>
               <td><%= log.username %></td>
               <td><%= log.action %></td>
               <td><%= log.target %></td>
               <td><%= log.ip %></td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="tab-pane fade<%= paneActive('jobs') %>" id="jobs" role="tabpanel">
+      <h5>定期処理の最終実行結果</h5>
+      <table class="table table-bordered table-sm">
+        <thead class="text-nowrap" style="background-color: #44616D; color: white;">
+          <tr>
+            <th>処理名</th>
+            <th>最終実行日時</th>
+            <th>結果</th>
+            <th>処理時間</th>
+            <th>内容</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% if (latestJobRuns.length === 0) { %>
+            <tr><td colspan="5" class="text-muted">まだ実行記録がありません</td></tr>
+          <% } %>
+          <% latestJobRuns.forEach(log => { const st = statusLabels[log.status] || statusLabels.info; %>
+            <tr>
+              <td><%= log.name %></td>
+              <td><%= fmtTime(log.startedAt || log.timestamp) %></td>
+              <td><span class="badge <%= st.cls %>"><%= st.text %></span></td>
+              <td><%= fmtDuration(log.durationMs) %></td>
+              <td><%= log.errorMessage || log.summary || '' %></td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="tab-pane fade<%= paneActive('history') %>" id="history" role="tabpanel">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <h5 class="mb-0">サーバー動作履歴</h5>
+        <form method="get" action="/admin/logs" class="d-flex align-items-center gap-2">
+          <input type="hidden" name="tab" value="history">
+          <select name="serverStatus" class="form-select form-select-sm" onchange="this.form.submit()">
+            <option value="all" <%= serverStatus === 'all' ? 'selected' : '' %>>すべて</option>
+            <option value="problem" <%= serverStatus === 'problem' ? 'selected' : '' %>>異常終了・一部エラーのみ</option>
+          </select>
+        </form>
+      </div>
+      <p class="text-muted small mb-2">直近200件を表示（<%= serverLogRetentionDays %>日より古い記録は自動削除）</p>
+      <table class="table table-bordered table-sm">
+        <thead class="text-nowrap" style="background-color: #44616D; color: white;">
+          <tr>
+            <th>日時</th>
+            <th>種別</th>
+            <th>処理名</th>
+            <th>結果</th>
+            <th>処理時間</th>
+            <th>内容</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% if (serverLogs.length === 0) { %>
+            <tr><td colspan="6" class="text-muted">該当する記録がありません</td></tr>
+          <% } %>
+          <% serverLogs.forEach(log => { const st = statusLabels[log.status] || statusLabels.info; %>
+            <tr>
+              <td class="text-nowrap"><%= fmtTime(log.startedAt || log.timestamp) %></td>
+              <td><%= kindLabels[log.kind] || log.kind %></td>
+              <td>
+                <%= log.name %>
+                <% if (log.method || log.path) { %>
+                  <div class="small text-muted"><%= log.method %> <%= log.path %><%= log.username ? ` (${log.username})` : '' %></div>
+                <% } %>
+              </td>
+              <td><span class="badge <%= st.cls %>"><%= st.text %></span></td>
+              <td><%= fmtDuration(log.durationMs) %></td>
+              <td>
+                <% if (log.summary) { %><div><%= log.summary %></div><% } %>
+                <% if (log.errorMessage) { %><div class="text-danger"><%= log.errorMessage %></div><% } %>
+                <% if (log.errorDetails && log.errorDetails.length) { %>
+                  <details class="small">
+                    <summary>エラー詳細（<%= log.errorDetails.length %>）</summary>
+                    <ul class="mb-0">
+                      <% log.errorDetails.forEach(detail => { %><li><%= detail %></li><% }) %>
+                    </ul>
+                  </details>
+                <% } %>
+              </td>
             </tr>
           <% }) %>
         </tbody>

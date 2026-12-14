@@ -1,6 +1,7 @@
 <% layout('layouts/boilerplate') %>
 
 <div class="container mt-5">
+  <%- include('../partials/adminBreadcrumb', { items: [{ label: 'お問合せ' }] }) %>
   <h1>お問い合わせ一覧</h1>
   <ul class="nav nav-tabs mt-4" id="inquiryTabs" role="tablist">
     <li class="nav-item" role="presentation">

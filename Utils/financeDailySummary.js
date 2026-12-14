@@ -50,19 +50,20 @@ const buildSummaryRows = (entries) => entries.map(entry => ({
 }));
 
 const sendFinanceDailySummaries = async ({ now = new Date() } = {}) => {
-  const { hour, minute } = getTokyoDateParts(now);
-  const configuredHour = Math.floor(minute / 10) === 0 ? hour : -1;
+  // 10分ごとに実行し、設定時刻（日本時間の時）の間は送信済みでない人へ再試行する
+  const { hour } = getTokyoDateParts(now);
   const summaryDate = getPreviousTokyoDateKey(now);
   const dayStart = new Date(`${summaryDate}T00:00:00.000Z`);
   const dayEnd = new Date(dayStart.getTime() + (24 * 60 * 60 * 1000));
   const users = await FinanceUser.find({
     financeDailySummaryEnabled: true,
-    financeDailySummaryHour: configuredHour,
+    financeDailySummaryHour: hour,
     isMail: { $ne: false },
     email: { $exists: true, $ne: '' }
   }).select('username displayname email').lean();
 
   let sentCount = 0;
+  let failedCount = 0;
   for (const user of users) {
     let delivery;
     try {
@@ -106,11 +107,12 @@ const sendFinanceDailySummaries = async ({ now = new Date() } = {}) => {
       sentCount += 1;
     } catch (error) {
       await FinanceDailySummaryDelivery.deleteOne({ _id: delivery._id });
+      failedCount += 1;
       console.error(`Finance daily summary mail error (user=${user._id}, date=${summaryDate}):`, error);
     }
   }
 
-  return { summaryDate, sentCount };
+  return { summaryDate, sentCount, failedCount };
 };
 
 module.exports = {

@@ -1,5 +1,6 @@
 <% layout('layouts/boilerplate') %>
 <% page = 'dictionary' %>
+<%- include('../partials/adminBreadcrumb', { items: [{ label: 'AI辞書の編集' }] }) %>
 
 <h3>カテゴリ辞書管理</h3>
 <form action="/admin/dictionary/save" method="POST">
