@@ -15,6 +15,10 @@ const path = require('path');
 const { requireApiLogin, findMemberGroup } = require('../../Utils/apiAuth');
 const { getGroupFiscalStartMonth, loadReceiptCategoryList, analyzeReceiptFile, saveReceipt } = require('../../Utils/receipt/service');
 const { getFiscalYearForDate } = require('../../Utils/fiscalYear');
+const { getReceiptAiView, saveReceiptAiSetting, deleteReceiptAiSetting } = require('../../Utils/receipt/aiSettings');
+const { ANALYSIS_PROVIDERS } = require('../../Utils/receipt/providers');
+const { OCR_PROVIDERS } = require('../../Utils/receipt/ocr');
+const { testReceiptAiConnection } = require('../../Utils/receipt/aiConnectionTest');
 const { getFinanceEntryService, validDate, todayInTokyo, tagEnabledFor } = require('../../Utils/financeEntryService');
 
 // 共通ログ
@@ -42,12 +46,15 @@ router.use(requireApiLogin);
 /**
  * レシート読み取り（iOS アプリ用。Web の /finance/ocrNew・/finance/receipt/create と同じ処理）
  * GET  /api/finance/receipt/categories?group=GROUP_ID&year=YYYY  予算項目（支出項目）の一覧
- * POST /api/finance/receipt/analyze  multipart: image, group     画像を解析
+ * POST /api/finance/receipt/analyze  multipart: image, group[, ocrWords]  画像を解析
+ *      ocrWords：Apple Vision で読み取った単語の JSON 文字列 [{ text, x, y, w, h }]（左上原点、0〜1 の割合）
+ * GET/PUT/DELETE /api/finance/receipt/ai-settings  読み取りに使う AI の設定（Web と共通。キーは返さない）
+ * POST /api/finance/receipt/ai-settings/test       保存済みのキーで接続を確認
  * POST /api/finance/receipt          JSON                         確認した明細を保存
  */
 const receiptUpload = multer({
   dest: path.join(__dirname, '../../public/uploads/receipts'),
-  limits: { fileSize: 15 * 1024 * 1024, files: 1 },
+  limits: { fileSize: 15 * 1024 * 1024, files: 1, fieldSize: 2 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
     // iOS は HEIC を application/octet-stream で送ることがあるので拡張子でも受け付ける
     const ok = /^image\/(jpeg|png|heic|heif)$/i.test(file.mimetype)
@@ -103,10 +110,70 @@ router.post('/receipt/analyze', receiptImageUpload, async (req, res, next) => {
       if (filePath) fs.unlink(filePath, () => {});
       return forbiddenGroup(res);
     }
-    const { status, body } = await analyzeReceiptFile({ filePath, groupId, userId: req.user._id, source: 'api' });
+    let clientOcrWords = null;
+    if (req.body?.ocrWords) {
+      try {
+        clientOcrWords = JSON.parse(String(req.body.ocrWords));
+      } catch (err) {
+        clientOcrWords = null;
+      }
+    }
+    const { status, body } = await analyzeReceiptFile({ filePath, groupId, userId: req.user._id, source: 'api', clientOcrWords });
     res.status(status).json(body);
   } catch (err) {
     if (filePath) fs.unlink(filePath, () => {});
+    next(err);
+  }
+});
+
+// 選べる AI（iOS の設定画面で使う）
+const receiptAiOptions = () => ({
+  ocrProviders: Object.entries(OCR_PROVIDERS).map(([id, info]) => ({ id, label: info.label, needsKey: Boolean(info.needsKey), keyUrl: info.keyUrl || null })),
+  analysisProviders: Object.entries(ANALYSIS_PROVIDERS).map(([id, info]) => ({
+    id, label: info.label, keyUrl: info.keyUrl, models: info.models, defaultModel: info.defaultModel, defaultRetryModel: info.defaultRetryModel
+  }))
+});
+
+const receiptAiSettingsBody = (view) => ({
+  isReady: view.isReady,
+  ocr: { provider: view.ocr.provider, hasKey: view.ocr.hasKey, keyHint: view.ocr.keyHint, effective: view.ocr.effective.ios },
+  analysis: view.analysis,
+  ...receiptAiOptions()
+});
+
+router.get('/receipt/ai-settings', async (req, res, next) => {
+  try {
+    res.json(receiptAiSettingsBody(await getReceiptAiView(req.user._id)));
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/receipt/ai-settings', async (req, res, next) => {
+  try {
+    const result = await saveReceiptAiSetting(req.user._id, req.body || {});
+    if (!result.ok) return res.status(400).json({ error: 'invalid_settings', message: result.message });
+    res.json(receiptAiSettingsBody(result.view));
+  } catch (err) {
+    if (err.code === 'no_secret') return res.status(500).json({ error: 'no_secret', message: err.message });
+    next(err);
+  }
+});
+
+router.delete('/receipt/ai-settings', async (req, res, next) => {
+  try {
+    await deleteReceiptAiSetting(req.user._id);
+    res.json(receiptAiSettingsBody(await getReceiptAiView(req.user._id)));
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/receipt/ai-settings/test', async (req, res, next) => {
+  try {
+    const { status, body } = await testReceiptAiConnection(req.user._id, { platform: 'ios' });
+    res.status(status).json(body);
+  } catch (err) {
     next(err);
   }
 });

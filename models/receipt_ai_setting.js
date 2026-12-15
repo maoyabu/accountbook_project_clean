@@ -12,7 +12,7 @@ const encryptedKeySchema = new Schema({
 const receiptAiSettingSchema = new Schema({
   user: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
   ocr: {
-    provider: { type: String, enum: ['google_vision', 'none'], default: 'google_vision' },
+    provider: { type: String, enum: ['google_vision', 'apple_vision', 'none'], default: 'google_vision' },
     apiKey: encryptedKeySchema,
     keyHint: String
   },

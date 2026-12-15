@@ -21,16 +21,20 @@ test('aiSettings: API キーは暗号化して保存し、元に戻せる。保�
   assert.notDeepEqual(encryptKey('same'), encryptKey('same'), '毎回ちがう IV を使う');
 });
 
-test('aiSettings: 明細化の AI とキー、文字認識のキーがそろって初めて使える', () => {
+test('aiSettings: 明細化の AI とキーがあれば使える。文字認識は Vision のキーがなければ iOS は Apple Vision、Web は直接読み', () => {
   const key = encryptKey('x');
   assert.equal(toView(null).isReady, false, '未設定');
-  assert.equal(toView({ analysis: { provider: 'openai', apiKey: key }, ocr: { provider: 'google_vision' } }).isReady, false, 'Vision のキーがない');
-  assert.equal(toView({ analysis: { provider: 'openai' }, ocr: { provider: 'none' } }).isReady, false, '明細化のキーがない');
-  assert.equal(toView({ analysis: { provider: 'openai', apiKey: key }, ocr: { provider: 'google_vision', apiKey: key } }).isReady, true);
-  const noOcr = toView({ analysis: { provider: 'claude', apiKey: key }, ocr: { provider: 'none' } });
-  assert.equal(noOcr.isReady, true, '文字認識を使わない設定なら明細化のキーだけでよい');
-  assert.equal(noOcr.analysis.model, 'claude-opus-5-5', 'モデル未指定なら標準のモデル');
-  assert.equal(JSON.stringify(noOcr).includes('"data"'), false, '画面用の値に暗号文も含めない');
+  assert.equal(toView({ analysis: { provider: 'openai' }, ocr: { provider: 'google_vision', apiKey: key } }).isReady, false, '明細化のキーがない');
+  const noVisionKey = toView({ analysis: { provider: 'openai', apiKey: key }, ocr: { provider: 'google_vision' } });
+  assert.equal(noVisionKey.isReady, true);
+  assert.deepEqual(noVisionKey.ocr.effective, { web: 'none', ios: 'apple_vision' });
+  const withVision = toView({ analysis: { provider: 'openai', apiKey: key }, ocr: { provider: 'google_vision', apiKey: key } });
+  assert.deepEqual(withVision.ocr.effective, { web: 'google_vision', ios: 'google_vision' });
+  assert.deepEqual(toView({ analysis: { provider: 'openai', apiKey: key }, ocr: { provider: 'apple_vision' } }).ocr.effective, { web: 'none', ios: 'apple_vision' });
+  assert.deepEqual(toView({ analysis: { provider: 'openai', apiKey: key }, ocr: { provider: 'none' } }).ocr.effective, { web: 'none', ios: 'none' });
+  const claude = toView({ analysis: { provider: 'claude', apiKey: key }, ocr: { provider: 'none' } });
+  assert.equal(claude.analysis.model, 'claude-opus-5-5', 'モデル未指定なら標準のモデル');
+  assert.equal(JSON.stringify(claude).includes('"data"'), false, '画面用の値に暗号文も含めない');
 });
 
 test('service: AI を設定していない利用者は読み取れない（403）。画像は消す', async () => {
@@ -147,4 +151,76 @@ test('providers: 時間切れは timeout として分類し、速いモデルへ
   assert.equal(classifyError({ status: 401, message: 'invalid x-api-key' }), 'invalid_api_key');
   assert.equal(classifyError({ status: 404, message: 'This model models/gemini-2.5-flash is no longer available to new users.' }), 'model_not_found');
   assert.match(aiFailureMessage({ code: 'timeout' }), /速いモデル/);
+});
+
+test('ocr: Apple Vision の単語（0〜1 の割合）を、サーバーの画像の大きさに合わせて Vision と同じ形にする', () => {
+  const { fromClientWords } = require('../Utils/receipt/ocr');
+  const result = fromClientWords([
+    { text: 'セサミミックス', x: 0.1, y: 0.2, w: 0.5, h: 0.02 },
+    { text: '¥328', x: 0.8, y: 0.2, w: 0.1, h: 0.02 },
+    { text: '', x: 0, y: 0, w: 1, h: 1 },
+    { text: '幅なし', x: 0.5, y: 0.5, w: 0, h: 0.1 }
+  ], { width: 1000, height: 3000 });
+  assert.equal(result.length, 3, '全文＋有効な 2 語');
+  assert.equal(result[0].description, 'セサミミックス\n¥328');
+  assert.deepEqual(result[1].boundingPoly.vertices, [{ x: 100, y: 600 }, { x: 600, y: 600 }, { x: 600, y: 660 }, { x: 100, y: 660 }]);
+  assert.deepEqual(fromClientWords('壊れた', { width: 10, height: 10 }), []);
+});
+
+test('service: iOS は Apple Vision の単語を使い、サーバーでは文字認識しない', async () => {
+  const sharp = require('sharp');
+  const filePath = path.join(os.tmpdir(), `receipt-ios-${process.pid}.jpg`);
+  fs.writeFileSync(filePath, await sharp({ create: { width: 400, height: 1200, channels: 3, background: '#ffffff' } }).jpeg().toBuffer());
+  let ocrCalled = false;
+  let received;
+  let platform;
+  const { status, body } = await analyzeReceiptFile({
+    filePath,
+    groupId: 'not-an-id',
+    userId: 'u',
+    source: 'api',
+    clientOcrWords: [{ text: 'りんご', x: 0.1, y: 0.1, w: 0.3, h: 0.02 }, { text: '¥100', x: 0.7, y: 0.1, w: 0.2, h: 0.02 }],
+    loadConfig: async (userId, options) => {
+      platform = options.platform;
+      return { ocr: { provider: 'apple_vision', apiKey: '' }, analysis: { provider: 'gemini', apiKey: 'k', model: 'm' } };
+    },
+    ocr: async () => { ocrCalled = true; return []; },
+    loadCategories: async () => [{ name: '食費' }],
+    loadHistory: async () => new Map(),
+    loadDictionary: async () => [],
+    analyze: async (args) => {
+      received = args;
+      return { items: [], warnings: [], lines: [], attempts: [{ model: 'gemini:m' }], total: 100 };
+    }
+  });
+  assert.equal(platform, 'ios');
+  assert.equal(ocrCalled, false);
+  assert.equal(status, 200);
+  assert.equal(body.success, true);
+  assert.equal(received.textAnnotations[0].description, 'りんご\n¥100');
+  assert.equal(received.aiConfig.provider, 'gemini');
+});
+
+test('aiConnectionTest: Apple Vision は接続不要。明細化は保存したモデルごとに確かめる', async () => {
+  const { testReceiptAiConnection } = require('../Utils/receipt/aiConnectionTest');
+  const models = [];
+  const { status, body } = await testReceiptAiConnection('u', {
+    platform: 'ios',
+    load: async () => ({ ocr: { provider: 'apple_vision' }, analysis: { provider: 'gemini', apiKey: 'k', model: 'a', retryModel: 'b' } }),
+    call: async ({ model }) => { models.push(model); if (model === 'b') throw Object.assign(new Error('gone'), { code: 'model_not_found' }); return { data: { ok: true } }; }
+  });
+  assert.equal(status, 200);
+  assert.equal(body.results.ocr.ok, true);
+  assert.match(body.results.ocr.message, /Apple Vision/);
+  assert.deepEqual(models, ['a', 'b']);
+  assert.equal(body.success, false);
+  assert.match(body.results.analysis.message, /b：このモデルは使えません/);
+  const none = await testReceiptAiConnection('u', { load: async () => null });
+  assert.equal(none.status, 400);
+});
+
+test('API: AI 設定のルートが登録されている', () => {
+  const router = require('../routes/api/apiFinance');
+  const routes = router.stack.filter(l => l.route).map(l => `${Object.keys(l.route.methods)[0].toUpperCase()} ${l.route.path}`);
+  ['GET /receipt/ai-settings', 'PUT /receipt/ai-settings', 'DELETE /receipt/ai-settings', 'POST /receipt/ai-settings/test'].forEach(r => assert.ok(routes.includes(r), r));
 });

@@ -1,6 +1,9 @@
 // レシート読み取りに使う AI の設定（利用者ごと）を読み書きする。
 //  - API キーは AES-256-GCM で暗号化して保存する。暗号化の鍵は環境変数 AI_KEY_SECRET（なければ SECURE_NOTE_SECRET）
-//  - 明細化の AI と、文字認識（使う場合はそのキー）がそろっていないと、レシート読み取りは使えない
+//  - 設定は Web と iOS アプリで共通（同じ利用者なら同じ設定を使う）
+//  - 明細化の AI とキーがそろっていないと、レシート読み取りは使えない
+//  - 文字認識は、Google Cloud Vision のキーがあればそれを使う。なければ iOS は端末内の Apple Vision、
+//    Web は文字認識なし（明細化の AI が画像から直接読む）になる（resolveOcrProvider）
 const crypto = require('crypto');
 const mongoose = require('mongoose');
 const ReceiptAiSetting = require('../../models/receipt_ai_setting');
@@ -58,6 +61,13 @@ const looksLikeServiceAccount = (value) => {
   }
 };
 
+// 実際に使う文字認識。platform は 'web' か 'ios'
+const resolveOcrProvider = (provider, hasKey, platform = 'web') => {
+  if (provider === 'google_vision' && hasKey) return 'google_vision';
+  if (provider === 'none') return 'none';
+  return platform === 'ios' ? 'apple_vision' : 'none';
+};
+
 // 画面に出す設定（キーそのものは返さない）
 const toView = (doc) => {
   const analysisProvider = doc?.analysis?.provider || '';
@@ -65,9 +75,16 @@ const toView = (doc) => {
   const ocrProvider = doc?.ocr?.provider || 'google_vision';
   const hasAnalysisKey = Boolean(doc?.analysis?.apiKey?.data);
   const hasOcrKey = Boolean(doc?.ocr?.apiKey?.data);
-  const ocrReady = ocrProvider === 'none' || (OCR_PROVIDERS[ocrProvider]?.needsKey ? hasOcrKey : true);
   return {
-    ocr: { provider: ocrProvider, hasKey: hasOcrKey, keyHint: hasOcrKey ? (doc.ocr.keyHint || '設定済み') : '' },
+    ocr: {
+      provider: ocrProvider,
+      hasKey: hasOcrKey,
+      keyHint: hasOcrKey ? (doc.ocr.keyHint || '設定済み') : '',
+      effective: {
+        web: resolveOcrProvider(ocrProvider, hasOcrKey, 'web'),
+        ios: resolveOcrProvider(ocrProvider, hasOcrKey, 'ios')
+      }
+    },
     analysis: {
       provider: analysisProvider,
       hasKey: hasAnalysisKey,
@@ -75,7 +92,7 @@ const toView = (doc) => {
       model: doc?.analysis?.model || providerInfo?.defaultModel || '',
       retryModel: doc?.analysis?.retryModel || providerInfo?.defaultRetryModel || ''
     },
-    isReady: Boolean(providerInfo && hasAnalysisKey && ocrReady)
+    isReady: Boolean(providerInfo && hasAnalysisKey)
   };
 };
 
@@ -87,15 +104,18 @@ const findSettingDoc = async (userId) => {
 const getReceiptAiView = async (userId) => toView(await findSettingDoc(userId));
 
 // 読み取りに使う設定（復号したキーを含む）。使えない場合は null
-const loadReceiptAiConfig = async (userId) => {
+const loadReceiptAiConfig = async (userId, { platform = 'web' } = {}) => {
   const doc = await findSettingDoc(userId);
   const view = toView(doc);
   if (!view.isReady) return null;
   const analysisKey = decryptKey(doc.analysis.apiKey);
-  const ocrKey = view.ocr.provider === 'none' ? '' : decryptKey(doc.ocr.apiKey);
-  if (!analysisKey || (view.ocr.provider !== 'none' && !ocrKey)) return null;
+  if (!analysisKey) return null;
+  let ocrProvider = view.ocr.effective[platform === 'ios' ? 'ios' : 'web'];
+  const ocrKey = ocrProvider === 'google_vision' ? decryptKey(doc.ocr.apiKey) : '';
+  // キーを復号できなかったときも、Vision なしで読み取る
+  if (ocrProvider === 'google_vision' && !ocrKey) ocrProvider = resolveOcrProvider('apple_vision', false, platform);
   return {
-    ocr: { provider: view.ocr.provider, apiKey: ocrKey },
+    ocr: { provider: ocrProvider, apiKey: ocrKey },
     analysis: {
       provider: view.analysis.provider,
       apiKey: analysisKey,
@@ -137,7 +157,7 @@ const saveReceiptAiSetting = async (userId, input = {}) => {
   }
 
   const ocrKey = String(input.ocrApiKey || '').trim();
-  if (ocrProvider === 'none') {
+  if (ocrProvider !== 'google_vision') {
     unset['ocr.apiKey'] = '';
     unset['ocr.keyHint'] = '';
   } else if (ocrKey) {
@@ -166,5 +186,6 @@ module.exports = {
   encryptKey,
   decryptKey,
   toView,
-  looksLikeServiceAccount
+  looksLikeServiceAccount,
+  resolveOcrProvider
 };

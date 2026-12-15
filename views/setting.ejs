@@ -52,7 +52,8 @@
         </div>
         <form action="/setting/receipt-ai" method="POST" class="settings-card" id="receiptAiForm" autocomplete="off">
           <h3>1. 文字認識</h3>
-          <p>レシート画像から文字と行の位置を読み取ります。使うと、金額の読み違いが減ります。</p>
+          <p>レシート画像から文字と行の位置を読み取ります。使うと、金額の読み違いが減ります。Google Cloud Vision の API キーがない場合、iPhone アプリでは端末内の Apple Vision（無料）で読み取り、Web では明細化の AI が画像から直接読みます。</p>
+          <p class="small text-muted">いま使われる文字認識：Web「<%= ocrProviders[receiptAi.ocr.effective.web].label %>」／iPhone「<%= ocrProviders[receiptAi.ocr.effective.ios].label %>」</p>
           <div class="mb-3 mt-2">
             <label for="ocrProvider" class="form-label">文字認識に使うサービス</label>
             <select id="ocrProvider" name="ocrProvider" class="form-select">
@@ -60,7 +61,7 @@
             </select>
           </div>
           <div class="mb-3" id="ocrKeyRow">
-            <label for="ocrApiKey" class="form-label">Google Cloud Vision の API キー</label>
+            <label for="ocrApiKey" class="form-label">Google Cloud Vision の API キー（任意）</label>
             <input type="password" id="ocrApiKey" name="ocrApiKey" class="form-control" placeholder="<%= receiptAi.ocr.hasKey ? '登録済み（' + receiptAi.ocr.keyHint + '）。変更するときだけ入力' : 'AIza…' %>" autocomplete="new-password">
             <div class="form-text">Google Cloud コンソールで「Cloud Vision API」を有効にし、API キーを作成してください（<a href="<%= ocrProviders.google_vision.keyUrl %>" target="_blank" rel="noopener">認証情報の画面</a>）。毎月 1,000 枚までは無料です。</div>
           </div>
@@ -113,7 +114,7 @@
             const model = document.getElementById('analysisModel');
             const retry = document.getElementById('retryModel');
             let current = select.value;
-            const syncOcr = () => { ocrKeyRow.hidden = ocrSelect.value === 'none'; };
+            const syncOcr = () => { ocrKeyRow.hidden = ocrSelect.value !== 'google_vision'; };
             const syncAnalysis = () => {
               const info = providers[select.value];
               list.innerHTML = '';

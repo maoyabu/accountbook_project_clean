@@ -10,9 +10,10 @@ const Group = require('../models/groups');
 const RegularEntry = require('../models/finance_regularEntry');
 const Log = require('../models/log'); // 上部で読み込み
 const { getSafeReferrerPath } = require('../Utils/safeRedirect');
-const { getReceiptAiView, loadReceiptAiConfig, saveReceiptAiSetting, deleteReceiptAiSetting } = require('../Utils/receipt/aiSettings');
-const { ANALYSIS_PROVIDERS, callStructured } = require('../Utils/receipt/providers');
-const { OCR_PROVIDERS, recognizeText } = require('../Utils/receipt/ocr');
+const { getReceiptAiView, saveReceiptAiSetting, deleteReceiptAiSetting } = require('../Utils/receipt/aiSettings');
+const { ANALYSIS_PROVIDERS } = require('../Utils/receipt/providers');
+const { OCR_PROVIDERS } = require('../Utils/receipt/ocr');
+const { testReceiptAiConnection } = require('../Utils/receipt/aiConnectionTest');
 const {
     hashToken,
     normalizeEmail,
@@ -627,65 +628,9 @@ router.delete('/setting/receipt-ai', isLoggedIn, async (req, res) => {
   res.redirect('/setting?section=receipt-ai');
 });
 
-// 保存済みの API キーで、文字認識と明細化の AI に小さな問い合わせをして、使えるかを確かめる
-const TEST_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['ok'],
-  properties: { ok: { type: 'boolean' } }
-};
-const testErrorMessage = (err) => {
-  if (err?.code === 'invalid_api_key') return 'API キーが使えません。キーが正しいか、利用が有効になっているかを確認してください。';
-  if (err?.code === 'quota') return '利用上限に達しています。契約・支払いの状況を確認してください。';
-  if (err?.code === 'model_not_found') return 'このモデルは使えません（提供終了または名前の誤り）。一覧から別のモデルを選んで保存し直してください。';
-  return `接続できませんでした（${String(err?.message || err).slice(0, 200)}）`;
-};
-
 router.post('/setting/receipt-ai/test', isLoggedIn, async (req, res) => {
-  let config;
-  try {
-    config = await loadReceiptAiConfig(req.user._id);
-  } catch (err) {
-    config = null;
-  }
-  if (!config) {
-    return res.status(400).json({ success: false, message: '先に AI と API キーを保存してください。' });
-  }
-  const results = {};
-  if (config.ocr.provider === 'none') {
-    results.ocr = { ok: true, message: '文字認識は使わない設定です。' };
-  } else {
-    try {
-      const sharp = require('sharp');
-      const image = await sharp({ create: { width: 64, height: 64, channels: 3, background: '#ffffff' } }).jpeg().toBuffer();
-      await recognizeText({ provider: config.ocr.provider, apiKey: config.ocr.apiKey, imageBuffer: image, timeoutMs: 10000 });
-      results.ocr = { ok: true, message: `${OCR_PROVIDERS[config.ocr.provider].label} に接続できました。` };
-    } catch (err) {
-      results.ocr = { ok: false, message: testErrorMessage(err) };
-    }
-  }
-  const models = [...new Set([config.analysis.model, config.analysis.retryModel].filter(Boolean))];
-  const analysisMessages = [];
-  let analysisOk = true;
-  for (const model of models) {
-    try {
-      await callStructured({
-        provider: config.analysis.provider,
-        apiKey: config.analysis.apiKey,
-        model,
-        system: '接続確認です。{"ok": true} を返してください。',
-        messages: [{ role: 'user', text: '接続確認' }],
-        schema: TEST_SCHEMA,
-        timeoutMs: 20000
-      });
-      analysisMessages.push(`${model}：接続できました。`);
-    } catch (err) {
-      analysisOk = false;
-      analysisMessages.push(`${model}：${testErrorMessage(err)}`);
-    }
-  }
-  results.analysis = { ok: analysisOk, message: analysisMessages.join(' ') };
-  res.json({ success: results.ocr.ok && results.analysis.ok, results });
+  const { status, body } = await testReceiptAiConnection(req.user._id, { platform: 'web' });
+  res.status(status).json(body);
 });
 
 module.exports = router;

@@ -12,7 +12,8 @@ const DictEntry = require('../../models/dictentry');
 const { loadBudgetMaster } = require('../budgetMasterStore');
 const { normalizeFiscalStartMonth, getFiscalYearForDate } = require('../fiscalYear');
 const { analyzeReceipt, aiFailureMessage } = require('./index');
-const { recognizeText } = require('./ocr');
+const { recognizeText, fromClientWords } = require('./ocr');
+const sharp = require('sharp');
 const { loadReceiptAiConfig } = require('./aiSettings');
 const { prepareReceiptImage, prepareAiImage } = require('./image');
 const { buildHistoryMap } = require('./category');
@@ -126,9 +127,14 @@ const analyzeReceiptFile = async ({
   groupId,
   userId,
   source = 'web',
+  // iOS アプリが Apple Vision で読み取った単語（[{ text, x, y, w, h }]、0〜1 の割合）。Web では使わない
+  clientOcrWords = null,
   analyze = analyzeReceipt,
   loadConfig = loadReceiptAiConfig,
   ocr = recognizeText,
+  loadCategories = async (id) => loadReceiptCategories(id, fiscalYearOf(new Date(), await getGroupFiscalStartMonth(id))),
+  loadHistory = loadReceiptHistory,
+  loadDictionary = () => DictEntry.find({}).select('word category').lean(),
   now = () => Date.now()
 }) => {
   const startedAt = now();
@@ -136,7 +142,7 @@ const analyzeReceiptFile = async ({
   const cleanup = () => { if (filePath) fs.unlink(filePath, () => {}); };
   let aiConfig;
   try {
-    aiConfig = await loadConfig(userId);
+    aiConfig = await loadConfig(userId, { platform: source === 'api' ? 'ios' : 'web' });
   } catch (err) {
     console.error('レシートAI設定の読み込みに失敗:', err);
     aiConfig = null;
@@ -160,15 +166,27 @@ const analyzeReceiptFile = async ({
   }
 
   try {
-    const fiscalStartMonth = await getGroupFiscalStartMonth(groupId);
-    const year = fiscalYearOf(new Date(), fiscalStartMonth);
-    const categories = await loadReceiptCategories(groupId, year);
+    const categories = await loadCategories(groupId);
     const categoryNames = categories.map(c => c.name);
+    // Apple Vision：端末で読み取った単語を、サーバーで整えた画像の大きさに合わせる。
+    // 単語が送られてこない（古いアプリなど）ときは、文字認識なしで読み取る
+    let ocrProvider = aiConfig.ocr.provider;
+    let readText;
+    if (ocrProvider === 'apple_vision') {
+      const words = Array.isArray(clientOcrWords) ? clientOcrWords : [];
+      if (words.length === 0) {
+        ocrProvider = 'none';
+        readText = Promise.resolve([]);
+      } else {
+        readText = sharp(imageBuffer).metadata().then(({ width, height }) => fromClientWords(words, { width, height }));
+      }
+    } else {
+      readText = ocr({ provider: ocrProvider, apiKey: aiConfig.ocr.apiKey, imageBuffer, timeoutMs: Math.min(OCR_TIMEOUT_MS, remaining() - 8000) });
+    }
     const [ocrResult, history, dictionary] = await Promise.all([
-      ocr({ provider: aiConfig.ocr.provider, apiKey: aiConfig.ocr.apiKey, imageBuffer, timeoutMs: Math.min(OCR_TIMEOUT_MS, remaining() - 8000) })
-        .then(textAnnotations => ({ textAnnotations }), error => ({ error })),
-      loadReceiptHistory(groupId, categoryNames),
-      DictEntry.find({}).select('word category').lean()
+      readText.then(textAnnotations => ({ textAnnotations }), error => ({ error })),
+      loadHistory(groupId, categoryNames),
+      loadDictionary()
     ]);
     if (ocrResult.error) {
       console.error('レシート文字認識エラー:', ocrResult.error?.message || ocrResult.error);
@@ -176,7 +194,7 @@ const analyzeReceiptFile = async ({
     }
     const textAnnotations = ocrResult.textAnnotations || [];
     const ocrText = textAnnotations[0]?.description || '';
-    const usesOcr = aiConfig.ocr.provider !== 'none';
+    const usesOcr = ocrProvider !== 'none';
     if (usesOcr && !ocrText.trim()) {
       return { status: 200, body: { success: false, error: 'no_text', message: '文字を読み取れませんでした。明るい場所で、レシート全体が入るように撮影してください。' } };
     }
@@ -217,7 +235,7 @@ const analyzeReceiptFile = async ({
         },
         analysis: {
           source,
-          ocrProvider: aiConfig.ocr.provider,
+          ocrProvider,
           analysisProvider: aiConfig.analysis.provider,
           lines: result.lines,
           items: result.items,
