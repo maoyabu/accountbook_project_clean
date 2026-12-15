@@ -91,9 +91,9 @@ test('providers: キーや AI が未設定なら外部に問い合わせない',
 test('ai: 利用者の設定（AI・キー・モデル）で明細化し、聞き直しは聞き直し用のモデルを使う', async () => {
   const calls = [];
   const call = async (args) => { calls.push(args); return { data: { items: [] }, raw: '{"items":[]}' }; };
-  const config = { provider: 'gemini', apiKey: 'user-key', model: 'gemini-2.5-flash', retryModel: 'gemini-2.5-pro' };
+  const config = { provider: 'gemini', apiKey: 'user-key', model: 'gemini-3.5-flash-lite', retryModel: 'gemini-3.8-flash' };
   const first = await extractReceipt({ config, lines: ['りんご 100'], categories: [{ name: '食費' }], parsed: { taxes: [] }, imageDataUrl: 'data:image/jpeg;base64,AA==', call });
-  assert.equal(first.model, 'gemini:gemini-2.5-flash');
+  assert.equal(first.model, 'gemini:gemini-3.5-flash-lite');
   assert.equal(calls[0].provider, 'gemini');
   assert.equal(calls[0].apiKey, 'user-key');
   assert.equal(calls[0].messages[0].imageDataUrl, 'data:image/jpeg;base64,AA==');
@@ -101,7 +101,7 @@ test('ai: 利用者の設定（AI・キー・モデル）で明細化し、聞�
   assert.deepEqual(calls[0].schema.properties.total.anyOf, [{ type: 'integer' }, { type: 'null' }]);
 
   const second = await reviseReceipt({ previous: first, feedback: '差額 10 円', call });
-  assert.equal(second.model, 'gemini:gemini-2.5-pro');
+  assert.equal(second.model, 'gemini:gemini-3.8-flash');
   assert.deepEqual(calls[1].messages.map(m => m.role), ['user', 'assistant', 'user']);
 
   // 文字認識なし：行の代わりに「画像から読む」指示を入れる
@@ -145,5 +145,6 @@ test('providers: 時間切れは timeout として分類し、速いモデルへ
   const { aiFailureMessage } = require('../Utils/receipt/index');
   assert.equal(classifyError(Object.assign(new Error('Request timed out.'), { name: 'APIConnectionTimeoutError' })), 'timeout');
   assert.equal(classifyError({ status: 401, message: 'invalid x-api-key' }), 'invalid_api_key');
+  assert.equal(classifyError({ status: 404, message: 'This model models/gemini-2.5-flash is no longer available to new users.' }), 'model_not_found');
   assert.match(aiFailureMessage({ code: 'timeout' }), /速いモデル/);
 });

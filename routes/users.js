@@ -637,6 +637,7 @@ const TEST_SCHEMA = {
 const testErrorMessage = (err) => {
   if (err?.code === 'invalid_api_key') return 'API キーが使えません。キーが正しいか、利用が有効になっているかを確認してください。';
   if (err?.code === 'quota') return '利用上限に達しています。契約・支払いの状況を確認してください。';
+  if (err?.code === 'model_not_found') return 'このモデルは使えません（提供終了または名前の誤り）。一覧から別のモデルを選んで保存し直してください。';
   return `接続できませんでした（${String(err?.message || err).slice(0, 200)}）`;
 };
 

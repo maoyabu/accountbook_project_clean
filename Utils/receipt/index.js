@@ -42,7 +42,8 @@ const ruleBasedResult = (parsed) => ({
 
 const aiFailureMessage = (err) => {
   if (err?.code === 'quota' || err?.code === 'insufficient_quota' || err?.status === 429) return 'AI の利用上限に達したため、簡易読み取りの結果を表示しています。契約中の AI の利用状況を確認してください。';
-  if (err?.code === 'timeout') return 'AI の応答が時間内に返らなかったため、簡易読み取りの結果を表示しています。設定画面で、より速いモデル（gpt-4o-mini・gemini-2.5-flash・claude-haiku-5-5 など）に変えると改善します。';
+  if (err?.code === 'timeout') return 'AI の応答が時間内に返らなかったため、簡易読み取りの結果を表示しています。設定画面で、より速いモデル（gpt-4o-mini・gemini-3.5-flash-lite・claude-haiku-5-5 など）に変えると改善します。';
+  if (err?.code === 'model_not_found') return '設定したモデルが使えなかったため、簡易読み取りの結果を表示しています。設定画面で、明細化・聞き直しのモデル名を一覧から選び直してください。';
   if (err?.code === 'invalid_api_key') return 'AI の API キーが使えなかったため、簡易読み取りの結果を表示しています。設定画面で API キーを確認してください。';
   return 'AI での読み取りに失敗したため、簡易読み取りの結果を表示しています。';
 };
