@@ -42,6 +42,7 @@ const ruleBasedResult = (parsed) => ({
 
 const aiFailureMessage = (err) => {
   if (err?.code === 'quota' || err?.code === 'insufficient_quota' || err?.status === 429) return 'AI の利用上限に達したため、簡易読み取りの結果を表示しています。契約中の AI の利用状況を確認してください。';
+  if (err?.code === 'timeout') return 'AI の応答が時間内に返らなかったため、簡易読み取りの結果を表示しています。設定画面で、より速いモデル（gpt-4o-mini・gemini-2.5-flash・claude-haiku-5-5 など）に変えると改善します。';
   if (err?.code === 'invalid_api_key') return 'AI の API キーが使えなかったため、簡易読み取りの結果を表示しています。設定画面で API キーを確認してください。';
   return 'AI での読み取りに失敗したため、簡易読み取りの結果を表示しています。';
 };
@@ -72,7 +73,7 @@ const analyzeReceipt = async ({
   let first = null;
   let reconciled;
   try {
-    first = await ai.extractReceipt({ config: aiConfig, lines, categories: aiCategories, parsed, imageDataUrl, timeoutMs: Math.max(5000, remaining() - 4000) });
+    first = await ai.extractReceipt({ config: aiConfig, lines, categories: aiCategories, parsed, imageDataUrl, timeoutMs: Math.max(4000, remaining() - 1000) });
     reconciled = reconcileReceipt({ ai: first.data, parsed, lines, defaultRate: defaultTaxRate });
     attempts.push({ model: first.model, isConsistent: reconciled.isConsistent, difference: reconciled.difference });
   } catch (err) {
@@ -83,9 +84,9 @@ const analyzeReceipt = async ({
   }
 
   // 合わなければ、差額を伝えて 1 回だけ聞き直す（時間に余裕があるときだけ）
-  if (first && !reconciled.isConsistent && reconciled.total && remaining() > 10000) {
+  if (first && !reconciled.isConsistent && reconciled.total && remaining() > 8000) {
     try {
-      const second = await ai.reviseReceipt({ previous: first, feedback: buildRevisionFeedback(reconciled), timeoutMs: remaining() - 2000 });
+      const second = await ai.reviseReceipt({ previous: first, feedback: buildRevisionFeedback(reconciled), timeoutMs: remaining() - 1000 });
       const revised = reconcileReceipt({ ai: second.data, parsed, lines, defaultRate: defaultTaxRate });
       attempts.push({ model: second.model, isConsistent: revised.isConsistent, difference: revised.difference });
       const better = revised.isConsistent

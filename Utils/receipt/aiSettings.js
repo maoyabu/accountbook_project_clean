@@ -46,6 +46,18 @@ const cleanModel = (value, fallback) => {
   return MODEL_NAME_PATTERN.test(text) ? text : fallback;
 };
 
+// サービスアカウントの JSON（そのまま、または Base64）を API キー欄に入れたかどうか
+const looksLikeServiceAccount = (value) => {
+  const text = String(value || '').trim();
+  if (text.startsWith('{')) return true;
+  if (text.length < 200) return false;
+  try {
+    return /"(type|private_key|client_email)"/.test(Buffer.from(text, 'base64').toString('utf8'));
+  } catch (err) {
+    return false;
+  }
+};
+
 // 画面に出す設定（キーそのものは返さない）
 const toView = (doc) => {
   const analysisProvider = doc?.analysis?.provider || '';
@@ -100,6 +112,11 @@ const saveReceiptAiSetting = async (userId, input = {}) => {
   if (!ocrProvider) return { ok: false, message: '文字認識の方法を選んでください' };
   if (!analysisProvider) return { ok: false, message: '明細化に使う AI を選んでください' };
 
+  const ocrKeyInput = String(input.ocrApiKey || '').trim();
+  if (ocrProvider === 'google_vision' && ocrKeyInput && looksLikeServiceAccount(ocrKeyInput)) {
+    return { ok: false, message: '入力されたのはサービスアカウントの認証情報（JSON）です。Google Cloud コンソールの「認証情報」で作成した、AIza で始まる API キーを入力してください。' };
+  }
+
   const current = await findSettingDoc(userId);
   const update = {
     'ocr.provider': ocrProvider,
@@ -148,5 +165,6 @@ module.exports = {
   deleteReceiptAiSetting,
   encryptKey,
   decryptKey,
-  toView
+  toView,
+  looksLikeServiceAccount
 };

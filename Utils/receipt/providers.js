@@ -45,6 +45,7 @@ const providerError = (message, code, cause) => Object.assign(new Error(message)
 const classifyError = (err) => {
   const status = Number(err?.status ?? err?.code ?? err?.response?.status) || 0;
   const text = String(err?.message || '');
+  if (/timeout/i.test(String(err?.name || '')) || /timed out|timeout|aborted/i.test(text)) return 'timeout';
   if (status === 429 || /insufficient_quota|quota|rate limit|resource_exhausted/i.test(text)) return 'quota';
   if (status === 401 || status === 403 || /api key|api_key|unauthori[sz]ed|permission/i.test(text)) return 'invalid_api_key';
   return 'provider_error';
@@ -54,7 +55,7 @@ const wrap = async (fn) => {
   try {
     return await fn();
   } catch (err) {
-    if (err?.code && ['invalid_api_key', 'quota', 'provider_error', 'refusal'].includes(err.code)) throw err;
+    if (err?.code && ['invalid_api_key', 'quota', 'provider_error', 'refusal', 'timeout'].includes(err.code)) throw err;
     throw providerError(err?.message || 'AI の呼び出しに失敗しました', classifyError(err), err);
   }
 };

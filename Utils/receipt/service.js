@@ -14,7 +14,7 @@ const { normalizeFiscalStartMonth, getFiscalYearForDate } = require('../fiscalYe
 const { analyzeReceipt, aiFailureMessage } = require('./index');
 const { recognizeText } = require('./ocr');
 const { loadReceiptAiConfig } = require('./aiSettings');
-const { prepareReceiptImage } = require('./image');
+const { prepareReceiptImage, prepareAiImage } = require('./image');
 const { buildHistoryMap } = require('./category');
 
 const RECEIPT_TAX_CATEGORY = '外税';
@@ -25,6 +25,12 @@ const LEGACY_EXPENSE_ITEMS = [
   '衣服費', '教育費', '交際費', '教養費', '娯楽費', '保険・衛生費',
   '職業費', '特別費', '公共費', '車関連費', '通信費'
 ];
+
+// Heroku は 30 秒で接続を切るので、画像の変換・文字認識・AI をすべてこの時間に収める
+const REQUEST_BUDGET_MS = 27000;
+const OCR_TIMEOUT_MS = 12000;
+// 文字認識のあと、ログの保存と応答に残しておく時間
+const RESPONSE_RESERVE_MS = 1500;
 
 const AI_NOT_CONFIGURED = {
   success: false,
@@ -122,8 +128,11 @@ const analyzeReceiptFile = async ({
   source = 'web',
   analyze = analyzeReceipt,
   loadConfig = loadReceiptAiConfig,
-  ocr = recognizeText
+  ocr = recognizeText,
+  now = () => Date.now()
 }) => {
+  const startedAt = now();
+  const remaining = () => REQUEST_BUDGET_MS - (now() - startedAt);
   const cleanup = () => { if (filePath) fs.unlink(filePath, () => {}); };
   let aiConfig;
   try {
@@ -156,7 +165,7 @@ const analyzeReceiptFile = async ({
     const categories = await loadReceiptCategories(groupId, year);
     const categoryNames = categories.map(c => c.name);
     const [ocrResult, history, dictionary] = await Promise.all([
-      ocr({ provider: aiConfig.ocr.provider, apiKey: aiConfig.ocr.apiKey, imageBuffer })
+      ocr({ provider: aiConfig.ocr.provider, apiKey: aiConfig.ocr.apiKey, imageBuffer, timeoutMs: Math.min(OCR_TIMEOUT_MS, remaining() - 8000) })
         .then(textAnnotations => ({ textAnnotations }), error => ({ error })),
       loadReceiptHistory(groupId, categoryNames),
       DictEntry.find({}).select('word category').lean()
@@ -172,7 +181,20 @@ const analyzeReceiptFile = async ({
       return { status: 200, body: { success: false, error: 'no_text', message: '文字を読み取れませんでした。明るい場所で、レシート全体が入るように撮影してください。' } };
     }
 
-    const result = await analyze({ textAnnotations, imageBuffer, categories, history, dictionary, aiConfig: aiConfig.analysis });
+    // AI にはレシートの部分だけを切り出した画像を渡す（文字が大きくなり、処理も速くなる）
+    const aiImage = await prepareAiImage(imageBuffer, textAnnotations).catch((err) => {
+      console.error('AI 用画像の切り出しに失敗:', err.message);
+      return imageBuffer;
+    });
+    const result = await analyze({
+      textAnnotations,
+      imageBuffer: aiImage,
+      categories,
+      history,
+      dictionary,
+      aiConfig: aiConfig.analysis,
+      timeBudgetMs: remaining() - RESPONSE_RESERVE_MS
+    });
     // 文字認識を使わない設定では、AI が失敗すると読み取れたものが何もない
     if (!usesOcr && result.attempts?.[0]?.model === 'rules') {
       return { status: 200, body: { success: false, error: 'analyze_failed', message: result.warnings?.[0] || aiFailureMessage(null) } };

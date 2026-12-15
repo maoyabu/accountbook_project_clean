@@ -7,7 +7,7 @@ const path = require('path');
 
 process.env.AI_KEY_SECRET = process.env.AI_KEY_SECRET || 'test-secret';
 
-const { encryptKey, decryptKey, toView } = require('../Utils/receipt/aiSettings');
+const { encryptKey, decryptKey, toView, looksLikeServiceAccount } = require('../Utils/receipt/aiSettings');
 const { recognizeText } = require('../Utils/receipt/ocr');
 const { callStructured } = require('../Utils/receipt/providers');
 const { extractReceipt, reviseReceipt } = require('../Utils/receipt/ai');
@@ -117,4 +117,33 @@ test('サーバーの環境変数の AI キーをレシートで使っていな�
     const src = fs.readFileSync(path.join(dir, file), 'utf8');
     assert.doesNotMatch(src, /process\.env\.(OPENAI_API_KEY|RECEIPT_AI_MODEL|GOOGLE_APPLICATION_CREDENTIALS)/, file);
   });
+});
+
+test('aiSettings: Vision の欄にサービスアカウントの JSON（Base64 も）を入れたら見分ける', () => {
+  const json = JSON.stringify({ type: 'service_account', project_id: 'p', private_key: '-----BEGIN PRIVATE KEY-----\\n' + 'A'.repeat(300), client_email: 'a@p.iam.gserviceaccount.com' });
+  assert.equal(looksLikeServiceAccount(json), true);
+  assert.equal(looksLikeServiceAccount(Buffer.from(json).toString('base64')), true);
+  assert.equal(looksLikeServiceAccount('AIzaSyD-abcdefghijklmnopqrstuvwxyz12345'), false);
+});
+
+test('image: AI には文字がある範囲（レシート）だけを切り出して渡す', async () => {
+  const sharp = require('sharp');
+  const { prepareAiImage, textBounds } = require('../Utils/receipt/image');
+  const photo = await sharp({ create: { width: 2000, height: 2000, channels: 3, background: '#996633' } }).jpeg().toBuffer();
+  const word = (x, y) => ({ boundingPoly: { vertices: [{ x, y }, { x: x + 20, y }, { x: x + 20, y: y + 20 }, { x, y: y + 20 }] } });
+  const annotations = [{ description: '全文' }, word(900, 100), word(1080, 1800)];
+  assert.deepEqual(textBounds(annotations), { minX: 900, minY: 100, maxX: 1100, maxY: 1820 });
+  const cropped = await sharp(await prepareAiImage(photo, annotations)).metadata();
+  assert.ok(cropped.width < 400, `幅 ${cropped.width}`);
+  assert.ok(cropped.height > 1700 && cropped.height <= 2000, `高さ ${cropped.height}`);
+  const whole = await sharp(await prepareAiImage(photo, [])).metadata();
+  assert.equal(whole.width, 1200, '文字の範囲がわからなければ全体を縮小するだけ');
+});
+
+test('providers: 時間切れは timeout として分類し、速いモデルへの変更を案内する', () => {
+  const { classifyError } = require('../Utils/receipt/providers');
+  const { aiFailureMessage } = require('../Utils/receipt/index');
+  assert.equal(classifyError(Object.assign(new Error('Request timed out.'), { name: 'APIConnectionTimeoutError' })), 'timeout');
+  assert.equal(classifyError({ status: 401, message: 'invalid x-api-key' }), 'invalid_api_key');
+  assert.match(aiFailureMessage({ code: 'timeout' }), /速いモデル/);
 });
