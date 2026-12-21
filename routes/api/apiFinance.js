@@ -20,7 +20,7 @@ const { ANALYSIS_PROVIDERS } = require('../../Utils/receipt/providers');
 const { OCR_PROVIDERS } = require('../../Utils/receipt/ocr');
 const { testReceiptAiConnection } = require('../../Utils/receipt/aiConnectionTest');
 const Receipt = require('../../models/receipt');
-const { findFinanceListRows } = require('../../Utils/financeReceiptGroups');
+const { findFinanceListRows, groupFinanceRows } = require('../../Utils/financeReceiptGroups');
 const { getFinanceEntryService, validDate, todayInTokyo, tagEnabledFor } = require('../../Utils/financeEntryService');
 
 // 共通ログ
@@ -743,7 +743,10 @@ router.post('/budgets', async (req, res, next) => {
 
 /**
  * GET /api/finance/grouped?date=YYYY-MM-DD
- * - 指定日のデータをグループ別に返す（API用）
+ * - 指定日のデータをグループ別に返す（API用。My Logger の日付別一覧が表示だけに使う）
+ * - レシートから登録した明細（予算項目ごと）は、レシート 1 枚を 1 件にまとめる。
+ *   まとめた件は _id が先頭の明細、amount が合計、expense_item が予算項目を「・」でつないだもの、
+ *   tags が全商品で、receipt（レシートの ID）と receiptEntries（{ _id, expense_item, amount }）を持つ
  */
 router.get('/grouped', async (req, res, next) => {
   try {
@@ -796,7 +799,8 @@ router.get('/grouped', async (req, res, next) => {
       .lean();
 
     const groupedMap = new Map();
-    for (const item of items) {
+    for (const item of groupFinanceRows(items)) {
+      const parts = item.isReceiptGroup ? item.receiptEntries : null;
       const group = item.group && typeof item.group === 'object' ? item.group : null;
       const groupId = group && group._id ? String(group._id) : 'unknown';
       const groupName = group && group.group_name ? String(group.group_name) : 'Group';
@@ -810,14 +814,20 @@ router.get('/grouped', async (req, res, next) => {
         date: (item.date instanceof Date ? item.date : new Date(item.date)).toISOString(),
         cf: item.cf || '',
         income_item: item.income_item || null,
-        expense_item: item.expense_item || null,
+        expense_item: parts
+          ? ([...new Set(parts.map(p => p.category).filter(Boolean))].join('・') || null)
+          : (item.expense_item || null),
         dedu_item: item.dedu_item || null,
         saving_item: item.saving_item || null,
         content: item.content || null,
         amount: Number(item.amount || 0),
         payment_type: item.payment_type || '',
         memo: item.memo || null,
-        tags: Array.isArray(item.tags) ? item.tags : []
+        tags: parts ? parts.flatMap(p => p.tags || []) : (Array.isArray(item.tags) ? item.tags : []),
+        ...(parts ? {
+          receipt: item.receiptId,
+          receiptEntries: parts.map(p => ({ _id: p.id, expense_item: p.category || null, amount: p.amount }))
+        } : {})
       });
     }
 
@@ -946,6 +956,8 @@ router.get('/sub-tags', async (req, res, next) => {
   }
 });
 
+// GET /api/finance?group=GROUP_ID：全件を明細ごとに返す（アプリは予算の集計にも使うのでまとめない）。
+// レシートから登録した明細には receiptId が入り、アプリの検索結果はこれでレシート単位にまとめる
 router.get('/', async (req, res, next) => {
   try {
     const userId = req.user._id;
@@ -981,7 +993,9 @@ router.get('/', async (req, res, next) => {
         cf: doc.cf || null,
         paymentType: doc.payment_type || null,
         memberId: doc.member_id || (doc.user ? String(doc.user) : null),
-        tags: Array.isArray(doc.tags) ? doc.tags : []
+        tags: Array.isArray(doc.tags) ? doc.tags : [],
+        // レシートから登録した明細は同じレシートで共通（アプリが検索結果をレシート単位にまとめるため）
+        receiptId: doc.receipt ? String(doc.receipt) : null
       };
     });
 

@@ -23,6 +23,8 @@ test('groupFinanceRows merges rows of the same receipt and keeps order', () => {
   assert.deepEqual(rows[0].receiptEntries.map(e => [e.id, e.category, e.amount]), [['a', '副食物費', 1200], ['c', '日用品', 450]]);
   assert.equal(rows[1]._id, 'b');
   assert.equal(rows[1].isReceiptGroup, undefined);
+  assert.deepEqual(groupFinanceRows([row('x', { receipt: 'r9', tags: [{ name: 'にんじん', category: '副食物費', price: 98 }] })])[0].receiptEntries[0].tags,
+    [{ name: 'にんじん', category: '副食物費', price: 98 }]);
   assert.equal(rows[2].receiptEntries.length, 1);
 });
 
@@ -82,4 +84,21 @@ test('a receipt containing another member\'s row is not editable for a non-owner
   const html = ejs.render(fs.readFileSync(filename, 'utf8'), { finances, currentUser: { _id: 'u1' } }, { filename });
   const $ = cheerio.load(html);
   assert.equal($('li.finance-entry-row').attr('data-finance-edit-url'), undefined);
+});
+
+for (const page of ['monthly-detail', 'yearly-detail']) test(`dashboard ${page} renders receipt rows as one row`, () => {
+  const filename = path.resolve('views/finance/search_results.ejs');
+  const finances = groupFinanceRows([
+    row('a', { receipt: 'r1', expense_item: '副食物費', amount: 1200 }),
+    row('b', { content: '電車', expense_item: '交通費', amount: 300 }),
+    row('c', { receipt: 'r1', expense_item: '日用品', amount: 450 })
+  ]);
+  const html = ejs.render(fs.readFileSync(filename, 'utf8'), {
+    layout() {}, page, finances, count: finances.length, currentUser: { _id: 'u1' }, enableFilterBar: true,
+    filters: { scope: 'group', year: 2026, month: 12, cf: '支出', item: '' }, pay_cfs: [], whos: []
+  }, { filename });
+  const $ = cheerio.load(html);
+  assert.equal($('li.finance-entry-row').length, 2);
+  assert.equal($('li.finance-receipt-row .finance-notice-amount').text(), '¥1,650');
+  assert.match($('h5').first().text(), /2 件/);
 });

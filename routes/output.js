@@ -4,6 +4,7 @@ const { buildPaymentSearchOptions } = require('../Utils/paymentSearchOptions');
 const { isGroupServiceEnabled } = require('../Utils/groupServices');
 const catchAsync = require('../Utils/catchAsync');
 const Finance = require('../models/finance');
+const { groupFinanceRows } = require('../Utils/financeReceiptGroups');
 const mongoose = require('mongoose');
 const path = require('path');
 const fs = require('fs');
@@ -4228,11 +4229,13 @@ router.get('/dashboard/yearly-detail', isLoggedIn, async (req, res) => {
       query.user = new mongoose.Types.ObjectId(user);
     }
 
-    const finances = await Finance.find(query)
+    // レシートから登録した明細（予算項目ごと）は、レシート 1 枚を 1 行にまとめる。
+    // 項目で絞り込んだときは、その項目の分だけがまとまる（ダッシュボードの金額と一致させるため）
+    const finances = groupFinanceRows(await Finance.find(query)
       .populate('user')
-      .sort({ date: 1 });
+      .sort({ date: 1, _id: 1 }));
 
-    const count = await Finance.countDocuments(query);
+    const count = finances.length;
     const currentUser = await FinanceUser.findById(req.user._id).populate('groups');
 
     // フィルタ用の選択肢
@@ -4342,11 +4345,13 @@ router.get('/dashboard/monthly-detail', isLoggedIn, async (req, res) => {
       query.user = new mongoose.Types.ObjectId(user);
     }
 
-    const finances = await Finance.find(query)
+    // レシートから登録した明細（予算項目ごと）は、レシート 1 枚を 1 行にまとめる。
+    // 項目で絞り込んだときは、その項目の分だけがまとまる（ダッシュボードの金額と一致させるため）
+    const finances = groupFinanceRows(await Finance.find(query)
       .populate('user')
-      .sort({ date: 1 });
+      .sort({ date: 1, _id: 1 }));
 
-    const count = await Finance.countDocuments(query);
+    const count = finances.length;
     const currentUser = await FinanceUser.findById(req.user._id).populate('groups');
 
     // フィルタ用の選択肢
