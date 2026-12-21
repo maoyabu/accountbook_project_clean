@@ -2,7 +2,7 @@
 //  - loadReceiptCategoryList：明細に割り当てる予算項目（その年度のグループ共通の支出項目）
 //  - analyzeReceiptFile：画像 → 文字認識（利用者の設定）→ analyzeReceipt（利用者の AI）→ OCR ログ
 //    AI を設定していない利用者は読み取れない（サーバーの環境変数のキーは使わない）
-//  - saveReceipt：明細を検証・検算し、レシート（Receipt）を 1 件保存する。
+//  - saveReceipt：明細を検証・検算し、レシート（Receipt）を 1 件保存する。updateReceipt はその編集版
 //    予算の集計のため、家計簿明細は予算項目ごとに作ってレシートに紐付ける（外税は「外税」項目で別に 1 件）
 const fs = require('fs');
 const mongoose = require('mongoose');
@@ -299,8 +299,9 @@ const parseReceiptSubmission = (raw, allowedCategories) => {
   return { items, externalTax };
 };
 
-// 明細を保存する。成功は { ok: true, docs }、失敗は { ok: false, status, error, message, ... }
-const saveReceipt = async ({ groupId, userId, date, storeName, paymentType, amount, memo, receipt }) => {
+// 保存前の共通の検証：支払日・支払種別・明細・合計の検算。
+// extraCategories は、編集時にそのレシートで使っていた予算項目（予算から外れた後でも残せるように）
+const validateReceiptInput = async ({ groupId, date, paymentType, amount, receipt, extraCategories = [] }) => {
   const fail = (status, error, message, extra = {}) => ({ ok: false, status, error, message, ...extra });
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) || Number.isNaN(new Date(date).getTime())) {
     return fail(400, 'invalid_date', '支払日を入力してください');
@@ -318,6 +319,7 @@ const saveReceipt = async ({ groupId, userId, date, storeName, paymentType, amou
     loadReceiptCategories(groupId, fiscalYearOf(new Date(), fiscalStartMonth))
   ]);
   const allowed = new Set([...dateYearCategories, ...currentYearCategories].map(c => c.name));
+  extraCategories.filter(name => name && name !== RECEIPT_TAX_CATEGORY).forEach(name => allowed.add(name));
   const submission = parseReceiptSubmission(receipt, allowed);
   if (submission.error) {
     return fail(400, 'invalid_items', `保存できません。${submission.error}`);
@@ -332,8 +334,11 @@ const saveReceipt = async ({ groupId, userId, date, storeName, paymentType, amou
       `保存できません。合計金額(${Number.isFinite(totalAmount) ? totalAmount : 0}円)と明細合計＋外税(${computedTotal}円)が一致していません。`,
       { totalAmount: Number.isFinite(totalAmount) ? totalAmount : null, computedTotal, difference: Number.isFinite(totalAmount) ? totalAmount - computedTotal : null });
   }
+  return { ok: true, submission, totalAmount, payment, jsDate };
+};
 
-  // 予算項目ごとに 1 件の家計簿明細にまとめ、商品はタグとして持たせる
+// 予算項目ごとに明細をまとめる（外税は「外税」項目で別に 1 件）。Map<予算項目, tags>
+const groupItemsByCategory = (submission) => {
   const grouped = new Map();
   submission.items.forEach((item) => {
     if (!grouped.has(item.category)) grouped.set(item.category, []);
@@ -345,6 +350,17 @@ const saveReceipt = async ({ groupId, userId, date, storeName, paymentType, amou
       { name: RECEIPT_TAX_CATEGORY, category: RECEIPT_TAX_CATEGORY, price: submission.externalTax, quantity: 1, unit_price: submission.externalTax, discount: 0 }
     ]);
   }
+  return grouped;
+};
+
+// 明細を保存する。成功は { ok: true, docs }、失敗は { ok: false, status, error, message, ... }
+const saveReceipt = async ({ groupId, userId, date, storeName, paymentType, amount, memo, receipt }) => {
+  const checked = await validateReceiptInput({ groupId, date, paymentType, amount, receipt });
+  if (!checked.ok) return checked;
+  const { submission, totalAmount, payment, jsDate } = checked;
+
+  // 予算項目ごとに 1 件の家計簿明細にまとめ、商品はタグとして持たせる
+  const grouped = groupItemsByCategory(submission);
 
   const now = new Date();
   const userObjectId = new mongoose.Types.ObjectId(String(userId));
@@ -389,6 +405,159 @@ const saveReceipt = async ({ groupId, userId, date, storeName, paymentType, amou
   return { ok: true, receipt: receiptDoc, docs: created };
 };
 
+// 編集画面に出すレシートの内容：レシート本体（なければ明細から復元）と、明細（予算項目ごとの Finance の tags をすべて並べたもの）。
+// 外税は明細に入れず externalTax にする。tags の合計と家計簿明細の金額が合わない分（個別に金額を直した場合など）は「調整」の明細にする
+const buildReceiptEditView = (receiptDoc, finances = []) => {
+  const first = finances[0] || {};
+  const items = [];
+  let taxFromEntries = 0;
+  finances.forEach((finance) => {
+    const category = finance.cf === '支出' ? String(finance.expense_item || '') : '';
+    const tags = Array.isArray(finance.tags) ? finance.tags : [];
+    const amount = Number(finance.amount) || 0;
+    if (category === RECEIPT_TAX_CATEGORY) {
+      taxFromEntries += amount;
+      return;
+    }
+    let tagTotal = 0;
+    tags.forEach((tag) => {
+      const price = Math.round(Number(tag?.price) || 0);
+      tagTotal += price;
+      const quantity = Number(tag?.quantity);
+      const unitPrice = Number(tag?.unit_price);
+      items.push({
+        name: String(tag?.name || ''),
+        category,
+        quantity: Number.isFinite(quantity) && quantity > 0 ? quantity : 1,
+        unitPrice: Number.isFinite(unitPrice) ? unitPrice : price,
+        discount: Math.abs(Number(tag?.discount) || 0),
+        price
+      });
+    });
+    const rest = amount - tagTotal;
+    if (rest !== 0) {
+      items.push({
+        name: tags.length ? `${category || '明細'}の調整` : (String(finance.content || '').trim() || category || '明細'),
+        category,
+        quantity: 1,
+        unitPrice: rest,
+        discount: 0,
+        price: rest
+      });
+    }
+  });
+  // 予算の集計に使うのは家計簿明細なので、合計・外税・日付などは家計簿明細を優先し、なければレシート本体の値を使う
+  const externalTax = Math.max(0, taxFromEntries);
+  const dateValue = first.date || receiptDoc?.date;
+  const pick = (financeValue, receiptValue) => (financeValue !== undefined && financeValue !== null ? financeValue : (receiptValue ?? ''));
+  return {
+    date: dateValue ? new Date(dateValue).toISOString().slice(0, 10) : '',
+    storeName: String(pick(first.content, receiptDoc?.storeName)),
+    paymentType: String(first.payment_type || receiptDoc?.payment_type || ''),
+    memo: String(pick(first.memo, receiptDoc?.memo)),
+    total: finances.reduce((sum, f) => sum + (Number(f.amount) || 0), 0),
+    externalTax,
+    taxMode: externalTax > 0 ? 'external' : 'internal',
+    items,
+    categories: [...new Set(finances.map(f => (f.cf === '支出' ? f.expense_item : '')).filter(c => c && c !== RECEIPT_TAX_CATEGORY))]
+  };
+};
+
+// 編集画面で選べる予算項目：支払日の年度と今年度の予算項目に、このレシートで使っている項目（予算から外れたものも）を加える
+const loadReceiptEditCategories = async (groupId, date, usedCategories = []) => {
+  const fiscalStartMonth = await getGroupFiscalStartMonth(groupId);
+  const jsDate = date && !Number.isNaN(new Date(date).getTime()) ? new Date(date) : new Date();
+  const [dateYear, currentYear] = await Promise.all([
+    loadReceiptCategoryList(groupId, fiscalYearOf(jsDate, fiscalStartMonth)),
+    loadReceiptCategoryList(groupId, fiscalYearOf(new Date(), fiscalStartMonth))
+  ]);
+  const categories = [];
+  const seen = new Set();
+  [...dateYear.categories, ...currentYear.categories, ...usedCategories.map(name => ({ name, group: '', description: '' }))].forEach((c) => {
+    if (!c.name || c.name === RECEIPT_TAX_CATEGORY || seen.has(c.name)) return;
+    seen.add(c.name);
+    categories.push(c);
+  });
+  return { useCategories: dateYear.useCategories || currentYear.useCategories, categories };
+};
+
+// レシートを編集して保存する。明細を予算項目ごとにまとめ直し、
+// 同じ予算項目の家計簿明細は ID を保ったまま更新、新しい予算項目は追加、使わなくなった予算項目の明細は削除する
+const updateReceipt = async ({ receiptId, groupId, date, storeName, paymentType, amount, memo, receipt }) => {
+  const fail = (status, error, message) => ({ ok: false, status, error, message });
+  if (!mongoose.Types.ObjectId.isValid(String(receiptId || ''))) return fail(404, 'not_found', 'レシートが見つかりません');
+  const existing = await Finance.find({ receipt: receiptId, group: groupId }).sort({ _id: 1 });
+  if (existing.length === 0) return fail(404, 'not_found', 'レシートが見つかりません');
+
+  const checked = await validateReceiptInput({
+    groupId, date, paymentType, amount, receipt,
+    extraCategories: existing.filter(f => f.cf === '支出').map(f => f.expense_item)
+  });
+  if (!checked.ok) return checked;
+  const { submission, totalAmount, payment, jsDate } = checked;
+  const grouped = groupItemsByCategory(submission);
+
+  const content = String(storeName || '').trim();
+  const memoText = String(memo || '');
+  const owner = existing[0].user;
+  const receiptDoc = await Receipt.findOne({ _id: receiptId, group: groupId });
+  const reusable = new Map();
+  existing.forEach((finance) => {
+    const key = finance.cf === '支出' ? String(finance.expense_item || '') : '';
+    if (key && !reusable.has(key)) reusable.set(key, finance);
+  });
+  const now = new Date();
+  const common = {
+    date,
+    cf: '支出',
+    content,
+    payment_type: payment,
+    month: jsDate.getMonth() + 1,
+    day: jsDate.getDate(),
+    memo: memoText,
+    income_item: undefined,
+    dedu_item: undefined,
+    saving_item: undefined
+  };
+  const keptIds = new Set();
+  const toInsert = [];
+  const updates = [];
+  grouped.forEach((tags, category) => {
+    const fields = { ...common, expense_item: category, amount: tags.reduce((sum, tag) => sum + tag.price, 0), tags };
+    const target = reusable.get(category);
+    if (target) {
+      keptIds.add(String(target._id));
+      updates.push({ target, fields });
+    } else {
+      toInsert.push({ ...fields, user: owner, group: groupId, receipt: receiptId, entry_date: existing[0].entry_date || now });
+    }
+  });
+  const removeIds = existing.filter(f => !keptIds.has(String(f._id))).map(f => f._id);
+
+  // 追加を先に行い、失敗したら何も変えない
+  const inserted = toInsert.length ? await Finance.insertMany(toInsert) : [];
+  try {
+    for (const { target, fields } of updates) {
+      target.set(fields);
+      target.update_date = now;
+      await target.save();
+    }
+  } catch (err) {
+    if (inserted.length) await Finance.deleteMany({ _id: { $in: inserted.map(d => d._id) } }).catch(() => {});
+    throw err;
+  }
+  if (removeIds.length) await Finance.deleteMany({ _id: { $in: removeIds } });
+
+  const receiptFields = { date, storeName: content, total: totalAmount, externalTax: submission.externalTax, payment_type: payment, memo: memoText };
+  if (receiptDoc) {
+    await Receipt.updateOne({ _id: receiptDoc._id }, { $set: receiptFields });
+  } else {
+    // 古いデータでレシート本体がない場合は作る（明細の receipt と同じ ID）
+    await Receipt.create({ _id: receiptId, group: groupId, user: owner, entry_date: existing[0].entry_date || now, ...receiptFields });
+  }
+  return { ok: true, count: grouped.size, updated: updates.length, inserted: inserted.length, removed: removeIds.length };
+};
+
 module.exports = {
   RECEIPT_TAX_CATEGORY,
   getGroupFiscalStartMonth,
@@ -397,5 +566,10 @@ module.exports = {
   loadReceiptHistory,
   analyzeReceiptFile,
   parseReceiptSubmission,
-  saveReceipt
+  validateReceiptInput,
+  groupItemsByCategory,
+  buildReceiptEditView,
+  loadReceiptEditCategories,
+  saveReceipt,
+  updateReceipt
 };

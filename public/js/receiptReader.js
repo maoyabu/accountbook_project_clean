@@ -1,11 +1,13 @@
-// レシートからの支出登録画面（views/receipt/new.ejs）
+// レシートからの支出登録画面（views/receipt/new.ejs）と、レシートの編集画面（views/receipt/edit.ejs）
+// 編集画面では window.RECEIPT_EDIT（receiptId・明細など）があり、画像の読み取りはなく、保存は PUT で送る
 (() => {
   const categories = Array.isArray(window.RECEIPT_CATEGORIES) ? window.RECEIPT_CATEGORIES : [];
   const $ = (id) => document.getElementById(id);
   const form = $('receiptForm');
   if (!form) return;
 
-  const state = { items: [], read: false };
+  const edit = window.RECEIPT_EDIT || null;
+  const state = { items: edit ? (edit.items || []).map(item => ({ taxRate: 10, ...item })) : [], read: false };
   const yen = (n) => `¥${(Number(n) || 0).toLocaleString('ja-JP')}`;
   const toInt = (v) => {
     const n = Math.round(Number(String(v ?? '').replace(/,/g, '')));
@@ -165,6 +167,80 @@
     updateSummary();
   });
 
+  const showMessage = (text, type) => {
+    const box = $('receiptMessage');
+    box.textContent = text;
+    box.className = `alert alert-${type} ${edit ? 'mb-3' : 'mt-3'}`;
+  };
+
+  const buildReceiptData = () => ({
+    items: state.items.map(item => ({
+      name: item.name,
+      category: item.category,
+      quantity: item.quantity,
+      unitPrice: item.unitPrice,
+      discount: item.discount,
+      price: item.price
+    })),
+    externalTax: taxMode() === 'external' ? toInt($('externalTax').value) : 0
+  });
+
+  const checkBeforeSave = () => {
+    if (!$('payment_type').value) {
+      alert('支払種別を選択してください。');
+      $('payment_type').focus();
+      return false;
+    }
+    if ($('receiptSaveButton').disabled) {
+      alert('明細の合計とレシートの合計を一致させてから保存してください。');
+      return false;
+    }
+    return true;
+  };
+
+  if (edit) {
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!checkBeforeSave()) return;
+      const button = $('receiptSaveButton');
+      button.disabled = true;
+      try {
+        const res = await fetch(`/finance/receipt/${encodeURIComponent(edit.receiptId)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            date: $('date').value,
+            storeName: $('content').value,
+            payment_type: $('payment_type').value,
+            amount: $('amount').value,
+            memo: $('memo').value,
+            receiptData: buildReceiptData(),
+            returnTo: edit.returnTo
+          })
+        });
+        const isJson = (res.headers.get('content-type') || '').includes('application/json');
+        const data = isJson ? await res.json() : { ok: false };
+        if (!data.ok) {
+          showMessage(data.message || '保存に失敗しました。入力内容を確かめて、もう一度お試しください。', 'danger');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          updateSummary();
+          return;
+        }
+        if (edit.embedded && window.parent !== window) {
+          window.parent.postMessage({ type: 'finance-edit-saved' }, window.location.origin);
+        } else {
+          window.location.href = data.returnTo || edit.returnTo || '/finance/list';
+        }
+      } catch (err) {
+        console.error('receipt update error:', err);
+        showMessage('通信エラーで保存できませんでした。電波の良い場所でもう一度お試しください。', 'danger');
+        updateSummary();
+      }
+    });
+    renderItems();
+    return;
+  }
+
   // 画像のプレビュー
   $('receiptImage').addEventListener('change', () => {
     const file = $('receiptImage').files?.[0];
@@ -176,12 +252,6 @@
     preview.src = URL.createObjectURL(file);
     preview.classList.remove('d-none');
   });
-
-  const showMessage = (text, type) => {
-    const box = $('receiptMessage');
-    box.textContent = text;
-    box.className = `alert alert-${type} mt-3`;
-  };
 
   const applyResult = (data) => {
     if (data.storeName) $('content').value = data.storeName;
@@ -235,28 +305,11 @@
   });
 
   form.addEventListener('submit', (event) => {
-    if (!$('payment_type').value) {
+    if (!checkBeforeSave()) {
       event.preventDefault();
-      alert('支払種別を選択してください。');
-      $('payment_type').focus();
       return;
     }
-    if ($('receiptSaveButton').disabled) {
-      event.preventDefault();
-      alert('明細の合計とレシートの合計を一致させてから保存してください。');
-      return;
-    }
-    $('receiptData').value = JSON.stringify({
-      items: state.items.map(item => ({
-        name: item.name,
-        category: item.category,
-        quantity: item.quantity,
-        unitPrice: item.unitPrice,
-        discount: item.discount,
-        price: item.price
-      })),
-      externalTax: taxMode() === 'external' ? toInt($('externalTax').value) : 0
-    });
+    $('receiptData').value = JSON.stringify(buildReceiptData());
     $('receiptSaveButton').disabled = true;
   });
 

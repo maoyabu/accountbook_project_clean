@@ -24,31 +24,13 @@
   const editButton = document.getElementById('financeRowEdit');
   const deleteForm = document.getElementById('financeRowDeleteForm');
   const deleteButton = document.getElementById('financeRowDeleteButton');
-  const receiptItems = document.getElementById('financeRowReceiptItems');
   let activeRow;
   let deletingReceipt = false;
-  // レシートの行：予算項目ごとの「編集」と、レシートごとの「削除」を出す
+  // レシートの行：「レシートを編集」（明細をすべて編集できる画面）と、レシートごとの「削除」を出す
   const setupReceiptMenu = (row) => {
-    receiptItems.replaceChildren();
-    let entries = [];
-    try { entries = JSON.parse(row.dataset.financeReceiptEntries || '[]'); } catch (e) { entries = []; }
-    deletingReceipt = entries.length > 0 && Boolean(row.dataset.financeReceiptDeleteUrl);
-    receiptItems.hidden = !deletingReceipt;
-    editButton.hidden = deletingReceipt;
+    deletingReceipt = Boolean(row.dataset.financeReceiptDeleteUrl);
+    editButton.textContent = deletingReceipt ? 'レシートを編集' : '編集';
     deleteButton.textContent = deletingReceipt ? 'レシートを削除' : '削除';
-    if (!deletingReceipt) return;
-    entries.forEach(entry => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'dropdown-item';
-      button.setAttribute('role', 'menuitem');
-      button.textContent = '編集：' + entry.label;
-      button.addEventListener('click', () => {
-        hideMenu();
-        window.openFinanceEditModal(entry.url);
-      });
-      receiptItems.appendChild(button);
-    });
   };
   const visibleMenuItems = () => [...menu.querySelectorAll('[role="menuitem"]')].filter(item => !item.hidden && !item.closest('[hidden]'));
   const hideMenu = (restoreFocus = false) => {

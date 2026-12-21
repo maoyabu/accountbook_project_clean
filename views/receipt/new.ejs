@@ -1,33 +1,6 @@
 <% layout('layouts/boilerplate') %>
 <link rel="stylesheet" href="/css/finance-notice-board.css">
-<style>
-  .receipt-page .receipt-preview { max-height: 360px; max-width: 100%; object-fit: contain; border: 1px solid #e5e7eb; border-radius: 6px; background: #fafafa; }
-  .receipt-page .receipt-items th { white-space: nowrap; font-size: .8rem; color: #67796f; }
-  .receipt-page .receipt-items td { vertical-align: middle; }
-  .receipt-page .receipt-items .col-name { min-width: 11rem; }
-  .receipt-page .receipt-items .col-category { min-width: 9rem; }
-  .receipt-page .receipt-items .col-num { width: 5.5rem; }
-  .receipt-page .receipt-items .col-qty { width: 4.5rem; }
-  .receipt-page .receipt-items .col-price { width: 6.5rem; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .receipt-page .receipt-items .col-actions { width: 2.5rem; }
-  .receipt-page .receipt-items input, .receipt-page .receipt-items select { font-size: .875rem; }
-  .receipt-page .receipt-items tr.is-uncertain { background: #fffbeb; }
-  .receipt-page .receipt-items tr.is-recovered { background: #fff7ed; }
-  .receipt-page .receipt-items .item-note { font-size: .75rem; color: #b45309; margin-top: 2px; }
-  .receipt-page .receipt-summary { font-variant-numeric: tabular-nums; }
-  .receipt-page .receipt-summary .is-ok { color: #206a50; }
-  .receipt-page .receipt-summary .is-ng { color: #b91c1c; }
-  .receipt-page .receipt-lines { max-height: 18rem; overflow: auto; font-size: .78rem; background: #f8fafc; border-radius: 6px; padding: 8px; white-space: pre; }
-  @media (max-width: 767.98px) {
-    .receipt-page .receipt-items thead { display: none; }
-    .receipt-page .receipt-items tr { display: grid; grid-template-columns: repeat(4, 1fr) 2.5rem; gap: 4px 6px; padding: 8px 0; border-bottom: 1px solid #e5e7eb; }
-    .receipt-page .receipt-items td { display: block; border: 0; padding: 0; width: auto !important; }
-    .receipt-page .receipt-items td.col-name { grid-column: 1 / 5; }
-    .receipt-page .receipt-items td.col-actions { grid-column: 5; grid-row: 1; }
-    .receipt-page .receipt-items td.col-category { grid-column: 1 / 6; }
-    .receipt-page .receipt-items td[data-label]::before { content: attr(data-label); display: block; font-size: .7rem; color: #67796f; }
-  }
-</style>
+<link rel="stylesheet" href="/css/receipt-items.css">
 
 <div class="container finance-notice-board notice-form-page receipt-page">
   <div class="card shadow-sm">

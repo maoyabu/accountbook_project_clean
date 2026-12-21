@@ -13,7 +13,7 @@ const fs = require('fs');
 const multer = require('multer');
 const path = require('path');
 const { requireApiLogin, findMemberGroup } = require('../../Utils/apiAuth');
-const { getGroupFiscalStartMonth, loadReceiptCategoryList, analyzeReceiptFile, saveReceipt } = require('../../Utils/receipt/service');
+const { getGroupFiscalStartMonth, loadReceiptCategoryList, analyzeReceiptFile, saveReceipt, updateReceipt, buildReceiptEditView, loadReceiptEditCategories } = require('../../Utils/receipt/service');
 const { getFiscalYearForDate } = require('../../Utils/fiscalYear');
 const { getReceiptAiView, saveReceiptAiSetting, deleteReceiptAiSetting } = require('../../Utils/receipt/aiSettings');
 const { ANALYSIS_PROVIDERS } = require('../../Utils/receipt/providers');
@@ -1293,6 +1293,100 @@ router.put('/:id', async (req, res, next) => {
     };
 
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// レシートを編集できるか確かめて、その明細（予算項目ごとの Finance）を返す。削除と同じく、自分の明細だけのレシートに限る
+const loadOwnReceiptEntries = async (req, res) => {
+  const mongoose = require('mongoose');
+  const { receiptId } = req.params;
+  const userId = String(req.user._id);
+  if (!mongoose.Types.ObjectId.isValid(receiptId)) {
+    res.status(400).json({ error: 'invalid_id', message: 'ID が不正です' });
+    return null;
+  }
+  const finances = await Finance.find({ receipt: receiptId }).sort({ _id: 1 }).lean();
+  if (finances.length === 0) {
+    res.status(404).json({ error: 'not_found', message: 'データが見つかりません' });
+    return null;
+  }
+  if (finances.some(row => String(row.user) !== userId)) {
+    res.status(403).json({ error: 'forbidden', message: 'このレシートを編集する権限がありません' });
+    return null;
+  }
+  if (!(await findMemberGroup(finances[0].group, userId))) {
+    forbiddenGroup(res);
+    return null;
+  }
+  return { receiptId, groupId: finances[0].group, finances };
+};
+
+/**
+ * GET /api/finance/receipt/:receiptId
+ * レシートの編集画面用：レシートのすべての明細と、選べる予算項目・支払種別を返す。
+ * { receiptId, group, date, storeName, paymentType, memo, amount, externalTax, taxMode,
+ *   items: [{ name, category, quantity, unitPrice, discount, price }], useCategories, categories, paymentTypes }
+ */
+router.get('/receipt/:receiptId', async (req, res, next) => {
+  try {
+    const loaded = await loadOwnReceiptEntries(req, res);
+    if (!loaded) return;
+    const { receiptId, groupId, finances } = loaded;
+    const receiptDoc = await Receipt.findOne({ _id: receiptId, group: groupId }).lean();
+    const view = buildReceiptEditView(receiptDoc, finances);
+    const [{ useCategories, categories }, payItems] = await Promise.all([
+      loadReceiptEditCategories(groupId, view.date, view.categories),
+      PaymentItem.find({ group: groupId, user: req.user._id, isLive: true }).sort({ display_order: 1 }).lean()
+    ]);
+    const paymentTypes = payItems.map(p => p.paymentItem);
+    if (view.paymentType && !paymentTypes.includes(view.paymentType)) paymentTypes.unshift(view.paymentType);
+    res.json({
+      receiptId: String(receiptId),
+      group: String(groupId),
+      date: view.date,
+      storeName: view.storeName,
+      paymentType: view.paymentType,
+      memo: view.memo,
+      amount: view.total,
+      externalTax: view.externalTax,
+      taxMode: view.taxMode,
+      items: view.items,
+      useCategories,
+      categories,
+      paymentTypes
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * PUT /api/finance/receipt/:receiptId
+ * JSON { date, storeName, paymentType, amount, memo, externalTax, items }（POST /api/finance/receipt と同じ形。group は不要）
+ * 明細を予算項目ごとにまとめ直して保存する。合計が合わないときは 422 receipt_total_mismatch
+ */
+router.put('/receipt/:receiptId', async (req, res, next) => {
+  try {
+    const loaded = await loadOwnReceiptEntries(req, res);
+    if (!loaded) return;
+    const { date, storeName, paymentType, payment_type, amount, memo, externalTax, items } = req.body || {};
+    const saved = await updateReceipt({
+      receiptId: loaded.receiptId,
+      groupId: loaded.groupId,
+      date,
+      storeName,
+      paymentType: paymentType ?? payment_type,
+      amount,
+      memo,
+      receipt: { items, externalTax }
+    });
+    if (!saved.ok) {
+      const { ok, status, ...body } = saved;
+      return res.status(status || 400).json(body);
+    }
+    res.json({ ok: true, receiptId: String(loaded.receiptId), count: saved.count });
   } catch (err) {
     next(err);
   }

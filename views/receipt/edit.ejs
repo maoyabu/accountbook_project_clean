@@ -1,0 +1,117 @@
+<% layout(embedded ? 'layouts/financeEditModal' : 'layouts/boilerplate') %>
+<% if (embedded) { %><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css"><% } %>
+<link rel="stylesheet" href="/css/finance-notice-board.css">
+<link rel="stylesheet" href="/css/receipt-items.css">
+
+<div class="<%= embedded ? '' : 'container ' %>finance-notice-board notice-form-page receipt-page">
+  <div class="card shadow-sm">
+    <div class="notice-heading">
+      <h5 class="mb-0">レシートの編集</h5>
+    </div>
+    <div class="card-body">
+      <form id="receiptForm" class="no-js-submit" novalidate>
+        <div id="receiptMessage" class="alert d-none" role="alert"></div>
+        <div class="row g-3 mb-3">
+          <div class="col-md-4">
+            <label for="date" class="form-label">支払日</label>
+            <input type="date" class="form-control" id="date" name="date" value="<%= receiptView.date %>" required>
+          </div>
+          <div class="col-md-8">
+            <label for="content" class="form-label">店舗名（内容）</label>
+            <input type="text" class="form-control" id="content" name="storeName" value="<%= receiptView.storeName %>" required>
+          </div>
+          <div class="col-md-4">
+            <label for="payment_type" class="form-label">支払種別<strong class="text-danger">（必須）</strong></label>
+            <select class="form-select" id="payment_type" name="payment_type" required>
+              <option value="">Please Choice</option>
+              <% payments.forEach(type => { %>
+                <option value="<%= type %>" <%= type === receiptView.paymentType ? 'selected' : '' %>><%= type %></option>
+              <% }) %>
+            </select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label">使用者</label>
+            <input type="text" class="form-control" value="<%= ownerName %>" disabled>
+          </div>
+          <div class="col-md-4">
+            <label for="amount" class="form-label">レシートの合計金額</label>
+            <input type="number" inputmode="numeric" class="form-control text-end" id="amount" name="amount" value="<%= receiptView.total %>" required>
+          </div>
+          <div class="col-12">
+            <label for="memo" class="form-label">メモ（任意）</label>
+            <textarea class="form-control" id="memo" name="memo" rows="2"><%= receiptView.memo %></textarea>
+          </div>
+        </div>
+
+        <hr>
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+          <h5 class="mb-0"><strong>明細</strong></h5>
+          <div class="small text-muted">レシートのすべての明細です。予算項目を変えると、予算項目ごとの集計も組み直します。</div>
+        </div>
+        <div class="table-responsive">
+          <table class="table table-sm receipt-items mb-2">
+            <thead>
+              <tr>
+                <th class="col-name">商品名</th>
+                <th class="col-category">予算項目</th>
+                <th class="col-qty">数量</th>
+                <th class="col-num">単価</th>
+                <th class="col-num">値引き</th>
+                <th class="col-price">金額</th>
+                <th class="col-actions"></th>
+              </tr>
+            </thead>
+            <tbody id="receiptItems"></tbody>
+          </table>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="receiptAddItem">＋明細を追加</button>
+
+        <div class="border rounded p-3 mt-3">
+          <div class="d-flex flex-wrap align-items-center gap-3 mb-2">
+            <strong>税の扱い</strong>
+            <div class="form-check form-check-inline mb-0">
+              <input class="form-check-input" type="radio" name="taxModeChoice" id="taxModeExternal" value="external" <%= receiptView.taxMode === 'external' ? 'checked' : '' %>>
+              <label class="form-check-label" for="taxModeExternal">外税（合計に税が上乗せ）</label>
+            </div>
+            <div class="form-check form-check-inline mb-0">
+              <input class="form-check-input" type="radio" name="taxModeChoice" id="taxModeInternal" value="internal" <%= receiptView.taxMode === 'external' ? '' : 'checked' %>>
+              <label class="form-check-label" for="taxModeInternal">内税（税込み価格）</label>
+            </div>
+          </div>
+          <div class="d-flex flex-wrap align-items-center gap-2" id="externalTaxRow">
+            <label for="externalTax" class="mb-0">外税</label>
+            <input type="number" inputmode="numeric" class="form-control form-control-sm text-end" id="externalTax" style="max-width: 8rem;" value="<%= receiptView.externalTax %>">
+            <button type="button" class="btn btn-outline-secondary btn-sm" id="recalcTax" title="明細の税率から外税を計算します（切り捨て）">税率から計算</button>
+            <span class="small text-muted" id="taxSourceLabel"></span>
+          </div>
+        </div>
+
+        <div class="receipt-summary border rounded p-3 mt-3">
+          <div class="d-flex justify-content-between"><span>明細合計（値引き後）</span><span id="sumItems">¥0</span></div>
+          <div class="d-flex justify-content-between"><span>外税</span><span id="sumTax">¥0</span></div>
+          <div class="d-flex justify-content-between fw-bold border-top pt-1"><span>計算した合計</span><span id="sumComputed">¥0</span></div>
+          <div class="d-flex justify-content-between"><span>レシートの合計</span><span id="sumReceipt">¥0</span></div>
+          <div class="d-flex justify-content-between fw-bold" id="sumStatusRow"><span>判定</span><span id="sumStatus"></span></div>
+          <div id="categorySubtotalList" class="small mt-2 border-top pt-2"></div>
+        </div>
+
+        <hr>
+        <div class="d-flex justify-content-center gap-2 mt-4">
+          <% if (!embedded) { %><a href="<%= returnTo %>" class="btn btn-outline-secondary">戻る</a><% } %>
+          <button type="submit" id="receiptSaveButton" class="btn btn-primary" style="width: 60%;" disabled>保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<script>
+  window.RECEIPT_CATEGORIES = <%- JSON.stringify(receiptCategories || []).replace(/</g, '\\u003c') %>;
+  window.RECEIPT_EDIT = <%- JSON.stringify({
+    receiptId,
+    embedded,
+    returnTo,
+    items: receiptView.items
+  }).replace(/</g, '\\u003c') %>;
+</script>
+<script src="/js/receiptReader.js"></script>

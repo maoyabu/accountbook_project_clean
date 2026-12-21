@@ -70,9 +70,10 @@ test('notice list renders a receipt as one row with all categories and receipt m
   assert.equal(receipt.find('.finance-notice-amount').text(), '¥1,650');
   assert.deepEqual(receipt.find('.notice-chip-receipt-item').map((i, el) => $(el).text()).get(), ['副食物費 ¥1,200', '日用品 ¥450']);
   assert.equal(receipt.attr('data-finance-receipt-delete-url'), '/finance/receipt/r1');
-  assert.deepEqual(JSON.parse(receipt.attr('data-finance-receipt-entries')).map(e => e.url), ['/finance/a/edit', '/finance/c/edit']);
+  // レシートは予算項目ごとではなく、レシートの編集画面（明細をすべて編集）を開く
+  assert.equal(receipt.attr('data-finance-edit-url'), '/finance/receipt/r1/edit');
   assert.equal(rows.eq(1).attr('data-finance-edit-url'), '/finance/b/edit');
-  assert.equal(rows.eq(1).attr('data-finance-receipt-entries'), undefined);
+  assert.equal(rows.eq(1).attr('data-finance-receipt-delete-url'), undefined);
 });
 
 test('a receipt containing another member\'s row is not editable for a non-owner', () => {

@@ -11,13 +11,13 @@
       ? (isGroupOwner || receiptEntries.every(entry => isOwnEntry(entry.user)))
       : (isOwnEntry(finance.user) || isGroupOwner);
     const yen = (value) => '¥' + Number(value || 0).toLocaleString('ja-JP');
-    const menuEntries = receiptEntries.map(entry => ({ label: (entry.category || '項目未設定') + ' ' + yen(entry.amount), url: '/finance/' + entry.id + '/edit' }));
-    const editUrl = isReceipt ? menuEntries[0].url : '/finance/' + finance._id + '/edit';
+    // レシートはレシートの編集画面（明細をすべて編集できる）、それ以外は従来の編集画面
+    const editUrl = isReceipt ? '/finance/receipt/' + finance.receiptId + '/edit' : '/finance/' + finance._id + '/edit';
   %>
     <li class="finance-notice-row finance-entry-row<%= isReceipt ? ' finance-receipt-row' : '' %>" data-cf="<%= finance.cf %>" data-id="<%= finance._id %>"
       <% if (isReceipt) { %>data-receipt-id="<%= finance.receiptId %>"<% } %>
       <% if (editable) { %>data-finance-edit-url="<%= editUrl %>" tabindex="0" aria-label="右クリック、長押し、またはEnterで操作メニュー" aria-haspopup="menu"<% } %>
-      <% if (editable && isReceipt) { %>data-finance-receipt-entries="<%= JSON.stringify(menuEntries) %>" data-finance-receipt-delete-url="/finance/receipt/<%= finance.receiptId %>"<% } %>>
+      <% if (editable && isReceipt) { %>data-finance-receipt-delete-url="/finance/receipt/<%= finance.receiptId %>"<% } %>>
       <div class="finance-notice-meta">
         <time><%= finance.date ? new Date(finance.date).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo' }).replaceAll('/', '-') : '' %></time>
         <% if (finance.payment_type && finance.payment_type !== 'Please Choice') { %><span><%= finance.payment_type %></span><% } %>

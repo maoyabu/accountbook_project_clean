@@ -17,7 +17,7 @@ const Items = require('../models/finance_items');
 const PersonalBudget = require('../models/finance_ex_budget_personal');
 const PersonalItem = require('../models/finance_items_personal');
 const PaymentItem = require('../models/paymentItems');
-const { loadReceiptCategories, analyzeReceiptFile, saveReceipt } = require('../Utils/receipt/service');
+const { loadReceiptCategories, analyzeReceiptFile, saveReceipt, updateReceipt, buildReceiptEditView, loadReceiptEditCategories } = require('../Utils/receipt/service');
 const { getReceiptAiView } = require('../Utils/receipt/aiSettings');
 const { scheduleCron } = require('../Utils/cronSchedule');
 const Group = require('../models/groups');
@@ -1153,6 +1153,75 @@ router.post('/:id/duplicate', isLoggedIn, catchAsync(async (req, res) => {
     }
 }));
 
+
+// レシートを編集できるか確かめて、その明細（予算項目ごとの Finance）を返す。
+// 編集・削除できるのは、グループの作成者か、明細がすべて自分のものの場合
+const loadEditableReceiptEntries = async (req, receiptId) => {
+    const activeGroupId = req.session.activeGroupId;
+    if (!mongoose.Types.ObjectId.isValid(String(receiptId || '')) || !activeGroupId) return { error: 'データが見つかりません' };
+    const groupId = new mongoose.Types.ObjectId(String(activeGroupId));
+    const finances = await Finance.find({ receipt: receiptId, group: groupId }).sort({ _id: 1 }).lean();
+    if (finances.length === 0) return { error: 'データが見つかりません' };
+    const group = await Group.findById(groupId).select('createdBy').lean();
+    const userId = String(req.user._id);
+    const isGroupOwner = group?.createdBy && String(group.createdBy) === userId;
+    if (!isGroupOwner && finances.some(row => String(row.user) !== userId)) return { error: 'このレシートを編集する権限がありません', forbidden: true };
+    return { groupId, finances };
+};
+
+// レシートの編集画面：読み取った明細をすべて表示して、修正・追加・削除できる
+router.get('/receipt/:receiptId/edit', isLoggedIn, catchAsync(async (req, res) => {
+    const embedded = req.query.modal === '1';
+    const returnTo = sanitizeReturnPath(req.query.returnTo, getListRedirect(req));
+    const loaded = await loadEditableReceiptEntries(req, req.params.receiptId);
+    if (loaded.error) {
+        if (embedded) return res.status(loaded.forbidden ? 403 : 404).send(loaded.error);
+        req.flash('error', loaded.error);
+        return res.redirect(returnTo);
+    }
+    const { groupId, finances } = loaded;
+    const receiptDoc = await Receipt.findOne({ _id: req.params.receiptId, group: groupId }).lean();
+    const view = buildReceiptEditView(receiptDoc, finances);
+    const ownerId = finances[0].user;
+    const [{ categories }, payItems, owner] = await Promise.all([
+        loadReceiptEditCategories(groupId, view.date, view.categories),
+        PaymentItem.find({ group: groupId, user: ownerId }).sort({ display_order: 1 }).lean(),
+        FinanceUser.findById(ownerId).select('displayname username').lean()
+    ]);
+    const payments = payItems.map(p => p.paymentItem);
+    if (view.paymentType && !payments.includes(view.paymentType)) payments.unshift(view.paymentType);
+    res.render('receipt/edit', {
+        page: 'receipt',
+        embedded,
+        receiptId: String(req.params.receiptId),
+        receiptView: view,
+        receiptCategories: categories,
+        payments,
+        ownerName: owner?.displayname || owner?.username || '',
+        returnTo
+    });
+}));
+
+// レシートの編集を保存する（JSON で受けて JSON で返す）
+router.put('/receipt/:receiptId', isLoggedIn, catchAsync(async (req, res) => {
+    const loaded = await loadEditableReceiptEntries(req, req.params.receiptId);
+    if (loaded.error) return res.status(loaded.forbidden ? 403 : 404).json({ ok: false, message: loaded.error });
+    const { date, storeName, payment_type, amount, memo, receiptData } = req.body || {};
+    const saved = await updateReceipt({
+        receiptId: req.params.receiptId,
+        groupId: loaded.groupId,
+        date,
+        storeName,
+        paymentType: payment_type,
+        amount,
+        memo,
+        receipt: receiptData
+    });
+    if (!saved.ok) return res.status(saved.status || 400).json({ ok: false, error: saved.error, message: saved.message });
+    await logAction({ req, action: '更新', target: `レシート（${saved.count}件）` });
+    req.flash('success', `レシートを更新しました（予算項目 ${saved.count}件）`);
+    res.json({ ok: true, count: saved.count, returnTo: sanitizeReturnPath(req.body?.returnTo, getListRedirect(req)) });
+}));
 
 //レシート単位の削除：同じレシートの明細（予算項目ごと）をまとめて削除する
 router.delete('/receipt/:receiptId', isLoggedIn, catchAsync(async (req, res) => {

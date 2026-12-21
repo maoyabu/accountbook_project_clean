@@ -56,7 +56,9 @@ test('API: レシートの3本と分類マッピングは、ログインして�
       ['GET', '/api/finance/sub-tags?group=x'],
       ['GET', '/api/finance/masters?group=x&year=2026'],
       ['GET', '/api/finance/recent?group=x&receipts=1'],
-      ['DELETE', '/api/finance/receipt/000000000000000000000000']
+      ['DELETE', '/api/finance/receipt/000000000000000000000000'],
+      ['GET', '/api/finance/receipt/000000000000000000000000'],
+      ['PUT', '/api/finance/receipt/000000000000000000000000']
     ];
     for (const [method, url] of requests) {
       const res = await fetch(base + url, { method, headers: { 'Content-Type': 'application/json' }, body: method === 'GET' ? undefined : '{}' });
@@ -80,4 +82,9 @@ test('API: レシートのルートが登録されている', () => {
   ['GET /receipt/categories', 'POST /receipt/analyze', 'POST /receipt', 'DELETE /receipt/:receiptId'].forEach(r => assert.ok(routes.includes(r), r));
   // レシートの削除は /:id の削除より先に登録する
   assert.ok(routes.indexOf('DELETE /receipt/:receiptId') < routes.indexOf('DELETE /:id'));
+  // レシートの編集（取得・更新）。/receipt/categories・/receipt/ai-settings を先に登録して、ID と取り違えないようにする
+  ['GET /receipt/:receiptId', 'PUT /receipt/:receiptId'].forEach(r => assert.ok(routes.includes(r), r));
+  assert.ok(routes.indexOf('GET /receipt/categories') < routes.indexOf('GET /receipt/:receiptId'));
+  assert.ok(routes.indexOf('GET /receipt/ai-settings') < routes.indexOf('GET /receipt/:receiptId'));
+  assert.ok(routes.indexOf('PUT /receipt/ai-settings') < routes.indexOf('PUT /receipt/:receiptId'));
 });
