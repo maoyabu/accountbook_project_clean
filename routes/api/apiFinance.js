@@ -19,6 +19,8 @@ const { getReceiptAiView, saveReceiptAiSetting, deleteReceiptAiSetting } = requi
 const { ANALYSIS_PROVIDERS } = require('../../Utils/receipt/providers');
 const { OCR_PROVIDERS } = require('../../Utils/receipt/ocr');
 const { testReceiptAiConnection } = require('../../Utils/receipt/aiConnectionTest');
+const Receipt = require('../../models/receipt');
+const { findFinanceListRows } = require('../../Utils/financeReceiptGroups');
 const { getFinanceEntryService, validDate, todayInTokyo, tagEnabledFor } = require('../../Utils/financeEntryService');
 
 // 共通ログ
@@ -829,28 +831,53 @@ router.get('/grouped', async (req, res, next) => {
 });
 
 /**
- * GET /api/finance/recent?group=GROUP_ID&limit=20
+ * GET /api/finance/recent?group=GROUP_ID&limit=20[&receipts=1]
+ * receipts=1：レシートから登録した明細（予算項目ごと）をレシート 1 枚で 1 件にまとめる。
+ *   まとめた行は id が先頭の明細、amount が合計、category が予算項目を「・」でつないだもので、
+ *   receiptId と receiptEntries（{ id, category, amount, tags }）を持つ。
+ *   指定しない古いアプリには従来どおり明細ごとに返す（まとめた行を 1 明細として編集されないように）。
  */
 router.get('/recent', async (req, res, next) => {
   try {
     const userId = req.user._id;
     const groupId = String(req.query.group || '').trim();
     const limit = Math.max(1, Math.min(100, parseInt(req.query.limit, 10) || 20));
+    const groupReceipts = ['1', 'true'].includes(String(req.query.receipts || ''));
 
-    const query = { user: userId, group: groupId };
-    const items = await Finance.find(query)
-      .sort({ date: -1, _id: -1 })
-      .limit(limit)
-      .lean();
+    const categoryOf = (doc) =>
+      doc.expense_item ||
+      doc.income_item ||
+      doc.saving_item ||
+      doc.dedu_item ||
+      doc.cf || '';
+
+    let items;
+    if (groupReceipts) {
+      const mongoose = require('mongoose');
+      if (!mongoose.Types.ObjectId.isValid(groupId)) {
+        return res.status(400).json({ error: 'invalid_group', message: 'group が不正です' });
+      }
+      const query = { user: userId, group: new mongoose.Types.ObjectId(groupId) };
+      ({ finances: items } = await findFinanceListRows(Finance, query, { sortCriteria: { date: -1 }, limit }));
+    } else {
+      const query = { user: userId, group: groupId };
+      items = await Finance.find(query)
+        .sort({ date: -1, _id: -1 })
+        .limit(limit)
+        .lean();
+    }
 
     const result = items.map(doc => {
-      const category =
-        doc.expense_item ||
-        doc.income_item ||
-        doc.saving_item ||
-        doc.dedu_item ||
-        doc.cf || '';
+      const parts = doc.isReceiptGroup ? doc.receiptEntries : null;
+      const category = parts
+        ? [...new Set(parts.map(p => p.category).filter(Boolean))].join('・')
+        : categoryOf(doc);
+      const receiptFields = parts ? {
+        receiptId: doc.receiptId,
+        receiptEntries: parts.map(p => ({ id: p.id, category: p.category, amount: p.amount, tags: p.tags || [] }))
+      } : {};
       return {
+        ...receiptFields,
         id: String(doc._id),
         date: (doc.date instanceof Date ? doc.date : new Date(doc.date)).toISOString(),
         category,
@@ -861,7 +888,7 @@ router.get('/recent', async (req, res, next) => {
         cf: doc.cf || null,                 // ここは日本語が返る（保存時に正規化）
         paymentType: doc.payment_type || null,
         memberId: doc.member_id || (doc.user ? String(doc.user) : null),
-        tags: Array.isArray(doc.tags) ? doc.tags : []
+        tags: parts ? parts.flatMap(p => p.tags || []) : (Array.isArray(doc.tags) ? doc.tags : [])
       };
     });
 
@@ -1257,6 +1284,32 @@ router.put('/:id', async (req, res, next) => {
   }
 });
 
+// DELETE /api/finance/receipt/:receiptId
+// レシートの明細（予算項目ごと）をまとめて削除する。自分の明細だけのレシートに限る
+router.delete('/receipt/:receiptId', async (req, res, next) => {
+  try {
+    const mongoose = require('mongoose');
+    const { receiptId } = req.params;
+    const userId = String(req.user._id);
+    if (!mongoose.Types.ObjectId.isValid(receiptId)) {
+      return res.status(400).json({ error: 'invalid_id', message: 'ID が不正です' });
+    }
+    const rows = await Finance.find({ receipt: receiptId }).select('user group').lean();
+    if (rows.length === 0) {
+      return res.status(404).json({ error: 'not_found', message: 'データが見つかりません' });
+    }
+    if (rows.some(row => String(row.user) !== userId)) {
+      return res.status(403).json({ error: 'forbidden', message: 'このレシートを削除する権限がありません' });
+    }
+    if (!(await findMemberGroup(rows[0].group, userId))) return forbiddenGroup(res);
+    const { deletedCount } = await Finance.deleteMany({ receipt: receiptId, user: req.user._id });
+    await Receipt.deleteOne({ _id: receiptId });
+    res.json({ ok: true, deleted: deletedCount });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // DELETE /api/finance/:id
 router.delete('/:id', async (req, res, next) => {
   try {
@@ -1276,7 +1329,7 @@ router.delete('/:id', async (req, res, next) => {
     await Finance.deleteOne({ _id: id, user: userId });
     // レシートの最後の明細を消したときは、レシート本体も消す
     if (existing.receipt && !(await Finance.exists({ receipt: existing.receipt }))) {
-      await require('../../models/receipt').deleteOne({ _id: existing.receipt });
+      await Receipt.deleteOne({ _id: existing.receipt });
     }
     res.json({ ok: true });
   } catch (err) {

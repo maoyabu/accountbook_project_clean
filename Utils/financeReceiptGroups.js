@@ -18,7 +18,7 @@ const receiptKeyOf = (finance) => {
 };
 
 // 戻り値の各行は、単独の明細ならその明細、レシートなら先頭の明細に
-// isReceiptGroup / receiptId / receiptEntries（{ id, category, amount }）を加え、amount を合計にしたもの
+// isReceiptGroup / receiptId / receiptEntries（{ id, category, amount, user, tags }）を加え、amount を合計にしたもの
 const groupFinanceRows = (finances = []) => {
   const rows = [];
   const groups = new Map();
@@ -47,7 +47,13 @@ const groupFinanceRows = (finances = []) => {
       isReceiptGroup: true,
       receiptId: receiptKeyOf(first),
       amount: members.reduce((sum, m) => sum + (Number(m.amount) || 0), 0),
-      receiptEntries: members.map(m => ({ id: String(m._id), category: categoryOf(m), amount: Number(m.amount) || 0, user: m.user }))
+      receiptEntries: members.map(m => ({
+        id: String(m._id),
+        category: categoryOf(m),
+        amount: Number(m.amount) || 0,
+        user: m.user,
+        tags: Array.isArray(m.tags) ? m.tags.map(t => (typeof t?.toObject === 'function' ? t.toObject() : t)) : []
+      }))
     };
   });
 };
