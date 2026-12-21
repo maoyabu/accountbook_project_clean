@@ -2,10 +2,12 @@
 //  - loadReceiptCategoryList：明細に割り当てる予算項目（その年度のグループ共通の支出項目）
 //  - analyzeReceiptFile：画像 → 文字認識（利用者の設定）→ analyzeReceipt（利用者の AI）→ OCR ログ
 //    AI を設定していない利用者は読み取れない（サーバーの環境変数のキーは使わない）
-//  - saveReceipt：明細を検証・検算し、予算項目ごとに家計簿明細を作る（外税は「外税」項目で別に 1 件）
+//  - saveReceipt：明細を検証・検算し、レシート（Receipt）を 1 件保存する。
+//    予算の集計のため、家計簿明細は予算項目ごとに作ってレシートに紐付ける（外税は「外税」項目で別に 1 件）
 const fs = require('fs');
 const mongoose = require('mongoose');
 const Finance = require('../../models/finance');
+const Receipt = require('../../models/receipt');
 const OCRLog = require('../../models/ocrs');
 const Group = require('../../models/groups');
 const DictEntry = require('../../models/dictentry');
@@ -345,24 +347,46 @@ const saveReceipt = async ({ groupId, userId, date, storeName, paymentType, amou
   }
 
   const now = new Date();
+  const userObjectId = new mongoose.Types.ObjectId(String(userId));
+  const content = String(storeName || '').trim();
+  const memoText = String(memo || '');
+  const receiptDoc = await Receipt.create({
+    group: groupId,
+    user: userObjectId,
+    date,
+    storeName: content,
+    total: totalAmount,
+    externalTax: submission.externalTax,
+    payment_type: payment,
+    memo: memoText,
+    entry_date: now
+  });
   const docs = [...grouped.entries()].map(([category, tags]) => ({
     date,
     cf: '支出',
-    content: String(storeName || '').trim(),
+    content,
     expense_item: category,
     amount: tags.reduce((sum, tag) => sum + tag.price, 0),
     payment_type: payment,
     month: jsDate.getMonth() + 1,
     day: jsDate.getDate(),
-    user: new mongoose.Types.ObjectId(String(userId)),
+    user: userObjectId,
     group: groupId,
+    receipt: receiptDoc._id,
     tags,
     entry_date: now,
-    memo: String(memo || '')
+    memo: memoText
   }));
 
-  const created = await Finance.insertMany(docs);
-  return { ok: true, docs: created };
+  let created;
+  try {
+    created = await Finance.insertMany(docs);
+  } catch (err) {
+    await Finance.deleteMany({ receipt: receiptDoc._id }).catch(() => {});
+    await Receipt.deleteOne({ _id: receiptDoc._id }).catch(() => {});
+    throw err;
+  }
+  return { ok: true, receipt: receiptDoc, docs: created };
 };
 
 module.exports = {

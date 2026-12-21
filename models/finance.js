@@ -69,6 +69,12 @@ const financeSchema = new mongoose.Schema({
     update_date: {
         type: Date
     },
+    // レシートから登録した明細：同じレシートの明細（予算項目ごと）で共通
+    receipt: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Receipt',
+        index: true
+    },
     tags: [{
         name: { type: String },
         category: { type: String }, // オプション強化ポイント：カテゴリ（例：食品、日用品など）

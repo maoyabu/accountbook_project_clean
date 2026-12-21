@@ -83,6 +83,8 @@
 }
 .notice-chip-cf { color: var(--notice-accent) !important; border-color: #e0e6df; background: #fff !important; }
 .notice-chip-tag { color: #336a51 !important; background: #edf5eb !important; margin-left: 4px; }
+.notice-chip-receipt { color: #8a5a00 !important; background: #fff4dc !important; border-color: #f0dcae !important; }
+.notice-chip-receipt-item { white-space: nowrap; }
 .notice-empty { color: #67796f; padding: 24px 12px; text-align: center; border-bottom: 1px solid #d9e3dd; }
 .finance-list-filters { position: relative; min-height: 40px; background: #fff; border-bottom: 1px solid var(--notice-rule); }
 .finance-list-filter-toggle, .finance-notice-board .notice-filter-toggle { width: max-content; padding: 10px 0; line-height: 20px; font-size: .82rem; font-weight: 600; color: #556c5c; cursor: pointer; }

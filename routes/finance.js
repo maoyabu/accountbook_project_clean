@@ -2,10 +2,12 @@ const express = require('express');
 const router = express.Router();
 const { buildPaymentSearchOptions } = require('../Utils/paymentSearchOptions');
 const { isGroupServiceEnabled } = require('../Utils/groupServices');
+const { findFinanceListRows } = require('../Utils/financeReceiptGroups');
 const { resolveFinanceListDisplay } = require('../Utils/financeListDisplay');
 const catchAsync = require('../Utils/catchAsync');
 const ExpressError = require('../Utils/ExpressError');
 const Finance = require('../models/finance');
+const Receipt = require('../models/receipt');
 const { financeSchema } = require('../schemas');
 const mongoose = require('mongoose');
 const methodOverride = require('method-override');
@@ -210,13 +212,10 @@ router.get('/top', isLoggedIn, async (req, res) => {
       return a.over ? -1 : 1;
     });
 
-    const recentFinances = await Finance.find({
+    const { finances: recentFinances } = await findFinanceListRows(Finance, {
       group: objectId,
       user: req.user._id
-    })
-      .sort({ date: -1, entry_date: -1 })
-      .limit(5)
-      .populate('user');
+    }, { sortCriteria: { date: -1 }, limit: 5, populate: ['user'] });
 
     const { monthKey: closeMonthKey, monthLabel: closeMonthLabel } = getPreviousMonthMeta(today);
     const closeGroup = await Group.findById(objectId).populate('members').populate('createdBy');
@@ -746,14 +745,12 @@ router.post('/search', catchAsync(async (req, res) => {
         query.content = { $regex: escapeRegExp(keyword.trim()), $options: 'i' };
     }
     // 条件に一致するデータを取得
-    const finances = await Finance.find(query).sort(sortCriteria).limit(displayLimit)
-        .populate('user')  // ← displayname を使うために追加！
-        .populate({
-            path: 'group',
-            populate: { path: 'createdBy' }
-        });
-
-    const count = await Finance.countDocuments(query);
+    // 条件に一致するデータを取得（レシートから登録した明細はレシート 1 枚を 1 件とする）
+    const { finances, count } = await findFinanceListRows(Finance, query, {
+        sortCriteria,
+        limit: displayLimit,
+        populate: ['user', { path: 'group', populate: { path: 'createdBy' } }]
+    });
 
     // 結果を検索結果ページに渡す
     const currentUser = await FinanceUser.findById(req.user._id).populate('groups');
@@ -870,11 +867,11 @@ router.get('/search/results', isLoggedIn, catchAsync(async (req, res) => {
     query.content = { $regex: escapeRegExp(keyword.trim()), $options: 'i' };
   }
 
-  const finances = await Finance.find(query).sort(sortCriteria).limit(displayLimit)
-    .populate('user')
-    .populate({ path: 'group', populate: { path: 'createdBy' } });
-
-  const count = await Finance.countDocuments(query);
+  const { finances, count } = await findFinanceListRows(Finance, query, {
+    sortCriteria,
+    limit: displayLimit,
+    populate: ['user', { path: 'group', populate: { path: 'createdBy' } }]
+  });
   const currentUser = await FinanceUser.findById(req.user._id).populate('groups');
 
   // 支払種別/メンバー候補
@@ -1011,11 +1008,12 @@ router.get('/list', isLoggedIn, async (req, res) => {
 
     const query = andConditions.length > 1 ? { $and: andConditions } : baseCondition;
 
-    // 新しい検索条件: groupとuserで絞り込み
-    const finances = await Finance.find(query)
-      .populate('user')
-      .sort(sortCriteria)
-      .limit(displayLimit);
+    // 新しい検索条件: groupとuserで絞り込み（レシートから登録した明細はレシート 1 枚を 1 件とする）
+    const { finances, count } = await findFinanceListRows(Finance, query, {
+      sortCriteria,
+      limit: displayLimit,
+      populate: ['user']
+    });
 
     // Fallback: JSでソート（もしMongooseで正しくソートされない場合に備えて）
     // ただし、sortCriteriaで十分なため通常は不要
@@ -1026,7 +1024,6 @@ router.get('/list', isLoggedIn, async (req, res) => {
     // });
 
     const currentUser = await FinanceUser.findById(req.user._id).populate('groups');
-    const count = (await Finance.find(query)).length;
 
     // ✅ 月間集計のための期間を取得
     const now = new Date();
@@ -1126,6 +1123,7 @@ router.post('/:id/duplicate', isLoggedIn, catchAsync(async (req, res) => {
         const duplicatedData = {
             ...newFinanceData,
             tags: [], // タグ情報を複製時に引き継がない
+            receipt: undefined, // 複製したものはレシートに属さない
             income_item: '',
             expense_item: '',
             dedu_item: '',
@@ -1156,6 +1154,34 @@ router.post('/:id/duplicate', isLoggedIn, catchAsync(async (req, res) => {
 }));
 
 
+//レシート単位の削除：同じレシートの明細（予算項目ごと）をまとめて削除する
+router.delete('/receipt/:receiptId', isLoggedIn, catchAsync(async (req, res) => {
+    const { receiptId } = req.params;
+    const activeGroupId = req.session.activeGroupId;
+    if (!mongoose.Types.ObjectId.isValid(receiptId) || !activeGroupId) {
+        req.flash('error', 'データが見つかりません');
+        return res.redirect(getListRedirect(req));
+    }
+    const groupId = new mongoose.Types.ObjectId(String(activeGroupId));
+    const rows = await Finance.find({ receipt: receiptId, group: groupId }).select('user').lean();
+    if (rows.length === 0) {
+        req.flash('error', 'データが見つかりません');
+        return res.redirect(getListRedirect(req));
+    }
+    const group = await Group.findById(groupId).select('createdBy').lean();
+    const userId = String(req.user._id);
+    const isGroupOwner = group?.createdBy && String(group.createdBy) === userId;
+    if (!isGroupOwner && rows.some(row => String(row.user) !== userId)) {
+        req.flash('error', 'このレシートを削除する権限がありません');
+        return res.redirect(getListRedirect(req));
+    }
+    await Finance.deleteMany({ receipt: receiptId, group: groupId });
+    await Receipt.deleteOne({ _id: receiptId, group: groupId });
+    req.flash('success', `レシートを削除しました（${rows.length}件の明細）`);
+    await logAction({ req, action: '削除', target: `レシート（${rows.length}件）` });
+    res.redirect(getListRedirect(req));
+}));
+
 //家計簿データの削除(delete)
 router.delete('/:id', isLoggedIn, catchAsync(async (req, res) => {
     const { id } = req.params;
@@ -1163,6 +1189,10 @@ router.delete('/:id', isLoggedIn, catchAsync(async (req, res) => {
     if (!deletedFinance) {
         req.flash('error', 'データが見つかりません');
         return res.redirect('/finance/list');
+    }
+    // レシートの最後の明細を消したときは、レシート本体も消す
+    if (deletedFinance.receipt && !(await Finance.exists({ receipt: deletedFinance.receipt }))) {
+        await Receipt.deleteOne({ _id: deletedFinance.receipt });
     }
     req.flash('success', '削除に成功しました');
     await logAction({ req, action: '削除', target: '家計簿' });
@@ -3357,7 +3387,7 @@ router.post('/receipt/create', isLoggedIn, async (req, res) => {
       return res.redirect('/finance/receipt/new');
     }
     await logAction({ req, action: '登録', target: `レシート（${saved.docs.length}件）` });
-    req.flash('success', `レシートの支出を ${saved.docs.length}件（予算項目ごと）登録しました`);
+    req.flash('success', `レシートを登録しました（予算項目 ${saved.docs.length}件）`);
     res.redirect('/finance/list');
   } catch (err) {
     console.error('レシート保存エラー:', err);

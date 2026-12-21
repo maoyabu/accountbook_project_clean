@@ -200,6 +200,7 @@ router.post('/receipt', async (req, res, next) => {
       return res.status(status).json(body);
     }
     res.status(201).json({
+      receiptId: String(saved.receipt._id),
       created: saved.docs.map(doc => ({ id: String(doc._id), category: doc.expense_item, amount: Number(doc.amount || 0) }))
     });
   } catch (err) {
@@ -1273,6 +1274,10 @@ router.delete('/:id', async (req, res, next) => {
     }
 
     await Finance.deleteOne({ _id: id, user: userId });
+    // レシートの最後の明細を消したときは、レシート本体も消す
+    if (existing.receipt && !(await Finance.exists({ receipt: existing.receipt }))) {
+      await require('../../models/receipt').deleteOne({ _id: existing.receipt });
+    }
     res.json({ ok: true });
   } catch (err) {
     next(err);

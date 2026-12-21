@@ -23,26 +23,57 @@
   const menu = document.getElementById('financeRowMenu');
   const editButton = document.getElementById('financeRowEdit');
   const deleteForm = document.getElementById('financeRowDeleteForm');
+  const deleteButton = document.getElementById('financeRowDeleteButton');
+  const receiptItems = document.getElementById('financeRowReceiptItems');
   let activeRow;
+  let deletingReceipt = false;
+  // レシートの行：予算項目ごとの「編集」と、レシートごとの「削除」を出す
+  const setupReceiptMenu = (row) => {
+    receiptItems.replaceChildren();
+    let entries = [];
+    try { entries = JSON.parse(row.dataset.financeReceiptEntries || '[]'); } catch (e) { entries = []; }
+    deletingReceipt = entries.length > 0 && Boolean(row.dataset.financeReceiptDeleteUrl);
+    receiptItems.hidden = !deletingReceipt;
+    editButton.hidden = deletingReceipt;
+    deleteButton.textContent = deletingReceipt ? 'レシートを削除' : '削除';
+    if (!deletingReceipt) return;
+    entries.forEach(entry => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'dropdown-item';
+      button.setAttribute('role', 'menuitem');
+      button.textContent = '編集：' + entry.label;
+      button.addEventListener('click', () => {
+        hideMenu();
+        window.openFinanceEditModal(entry.url);
+      });
+      receiptItems.appendChild(button);
+    });
+  };
+  const visibleMenuItems = () => [...menu.querySelectorAll('[role="menuitem"]')].filter(item => !item.hidden && !item.closest('[hidden]'));
   const hideMenu = (restoreFocus = false) => {
     menu.classList.remove('show');
     if (restoreFocus) activeRow?.focus();
   };
   const showMenu = (row, x, y) => {
     activeRow = row;
+    setupReceiptMenu(row);
     const editUrl = new URL(row.dataset.financeEditUrl, window.location.origin);
-    deleteForm.action = editUrl.pathname.replace(/\/edit$/, '') + '?_method=DELETE';
+    deleteForm.action = deletingReceipt
+      ? new URL(row.dataset.financeReceiptDeleteUrl, window.location.origin).pathname + '?_method=DELETE'
+      : editUrl.pathname.replace(/\/edit$/, '') + '?_method=DELETE';
     menu.classList.add('show');
     menu.style.left = Math.max(0, Math.min(x, window.innerWidth - menu.offsetWidth - 8)) + 'px';
     menu.style.top = Math.max(0, Math.min(y, window.innerHeight - menu.offsetHeight - 8)) + 'px';
-    editButton.focus();
+    visibleMenuItems()[0]?.focus();
   };
   editButton.addEventListener('click', () => {
     hideMenu();
     window.openFinanceEditModal(activeRow.dataset.financeEditUrl);
   });
   deleteForm.addEventListener('submit', event => {
-    if (!window.confirm('本当に削除しますか？')) event.preventDefault();
+    const message = deletingReceipt ? 'このレシートの明細をすべて削除しますか？' : '本当に削除しますか？';
+    if (!window.confirm(message)) event.preventDefault();
     hideMenu(true);
   });
   document.addEventListener('pointerdown', event => {
@@ -54,7 +85,7 @@
     if (event.key === 'Tab') hideMenu();
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      const items = [...menu.querySelectorAll('[role="menuitem"]')];
+      const items = visibleMenuItems();
       const index = items.indexOf(document.activeElement);
       items[(index + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
     }

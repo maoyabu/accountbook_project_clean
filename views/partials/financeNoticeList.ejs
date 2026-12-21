@@ -1,23 +1,37 @@
 <ul class="finance-notice-list" aria-label="収支一覧">
   <% finances.forEach(finance => {
-    const editable = (finance.user && String(finance.user._id) === String(currentUser._id)) ||
-      (finance.group?.createdBy && String(finance.group.createdBy._id || finance.group.createdBy) === String(currentUser._id));
+    const userId = String(currentUser._id);
+    const isGroupOwner = finance.group?.createdBy && String(finance.group.createdBy._id || finance.group.createdBy) === userId;
+    const isOwnEntry = (user) => user && String(user._id || user) === userId;
     const categoryField = { '収入': 'income_item', '支出': 'expense_item', '控除': 'dedu_item', '貯蓄': 'saving_item' }[finance.cf];
     const category = categoryField ? finance[categoryField] : '';
+    const receiptEntries = finance.isReceiptGroup ? (finance.receiptEntries || []) : [];
+    const isReceipt = receiptEntries.length > 0;
+    const editable = isReceipt
+      ? (isGroupOwner || receiptEntries.every(entry => isOwnEntry(entry.user)))
+      : (isOwnEntry(finance.user) || isGroupOwner);
+    const yen = (value) => '¥' + Number(value || 0).toLocaleString('ja-JP');
+    const menuEntries = receiptEntries.map(entry => ({ label: (entry.category || '項目未設定') + ' ' + yen(entry.amount), url: '/finance/' + entry.id + '/edit' }));
+    const editUrl = isReceipt ? menuEntries[0].url : '/finance/' + finance._id + '/edit';
   %>
-    <li class="finance-notice-row finance-entry-row" data-cf="<%= finance.cf %>" data-id="<%= finance._id %>"
-      <% if (editable) { %>data-finance-edit-url="/finance/<%= finance._id %>/edit" tabindex="0" aria-label="右クリック、長押し、またはEnterで操作メニュー" aria-haspopup="menu"<% } %>>
+    <li class="finance-notice-row finance-entry-row<%= isReceipt ? ' finance-receipt-row' : '' %>" data-cf="<%= finance.cf %>" data-id="<%= finance._id %>"
+      <% if (isReceipt) { %>data-receipt-id="<%= finance.receiptId %>"<% } %>
+      <% if (editable) { %>data-finance-edit-url="<%= editUrl %>" tabindex="0" aria-label="右クリック、長押し、またはEnterで操作メニュー" aria-haspopup="menu"<% } %>
+      <% if (editable && isReceipt) { %>data-finance-receipt-entries="<%= JSON.stringify(menuEntries) %>" data-finance-receipt-delete-url="/finance/receipt/<%= finance.receiptId %>"<% } %>>
       <div class="finance-notice-meta">
         <time><%= finance.date ? new Date(finance.date).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo' }).replaceAll('/', '-') : '' %></time>
         <% if (finance.payment_type && finance.payment_type !== 'Please Choice') { %><span><%= finance.payment_type %></span><% } %>
       </div>
       <div class="finance-notice-content">
         <% if (finance.cf && finance.cf !== 'Please Choice') { %><span class="notice-chip notice-chip-cf"><%= finance.cf %></span><% } %>
-        <% if (category && category !== 'Please Choice') { %><span class="notice-chip"><%= category %></span><% } %>
+        <% if (isReceipt) { %>
+          <span class="notice-chip notice-chip-receipt">レシート</span>
+          <% receiptEntries.forEach(entry => { %><span class="notice-chip notice-chip-receipt-item"><%= entry.category || '項目未設定' %> <%= yen(entry.amount) %></span><% }) %>
+        <% } else if (category && category !== 'Please Choice') { %><span class="notice-chip"><%= category %></span><% } %>
         <strong class="finance-notice-title"><%= finance.content || '内容未入力' %></strong>
         <% if (finance.sub_tag) { %><span class="notice-chip notice-chip-tag"><%= finance.sub_tag %></span><% } %>
       </div>
-      <div class="finance-notice-amount">¥<%= Number(finance.amount || 0).toLocaleString('ja-JP') %></div>
+      <div class="finance-notice-amount"><%= yen(finance.amount) %></div>
       <% if (editable) { %><span class="finance-notice-more" aria-hidden="true">⋮</span><% } %>
     </li>
   <% }) %>
